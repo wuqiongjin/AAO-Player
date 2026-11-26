@@ -31,7 +31,8 @@
 | SP 绿条 | SP slide | 含至少一个 `hidden` 过渡结点的滑条；隐藏点只决定带体采样几何、不渲染图标、不计 combo，按当前时刻带体插值轨位连续判定。 |
 | 谱面编译管线 | Chart compile pass | 加载谱面代码时，将原始 Bestdori JSON 编译为引擎内部只读可判定实体与时间轴的预处理阶段；用于规范化非单调滑条、识别组合音符与解析自定义扩展字段。_Avoid_: 谱面清洗（上传 Bestdori 前剥离 `System`/`charge`） |
 | 视觉流速轴 | Time-scale timeline | 与拍-秒轴解耦的视觉下落速度倍率曲线（`realSeconds → visualDistance`），支持作者控制的变速与 `0.0` 真时停；标准 Bestdori 谱面默认恒定 `1.0×`，不因普通 BPM 变化而改流速。_Avoid_: 直接用普通 BPM 变化当视觉变速、用 `bpm = 0` 表达时停 |
-| 复合滑尾方向键 | Slide-tail directional | 当独立的 `Directional` 音符与某条 `Slide` 的尾端点落在同一 `(beat, lane)` 时，经编译管线融合而成的复合判定：按住绿条至尾部直接顺势按方向划出，无需抬手重按。 |
+| 复合滑尾方向键 | Slide-tail directional | 在「AAO 规则」下，当独立的 `Directional` 音符与某条 `Slide` 的尾端点落在同一 `(beat, lane)` 时，经编译管线融合而成的复合判定：按住绿条至尾部直接顺势按方向划出，无需抬手重按。 |
+| 规则集 | Rule profile | 模拟器解析与判定谱面时采用的两档模式：**AAO 规则**（默认，启用滑尾方向键融合与扩展字段变速/时停等 AAO 生态玩法）与 **Bestdori 社区规则**（严格原版兼容口径，关闭扩展规则解释）。_Avoid_: 把「规则集」与「练习模式」或「判定严宽」混称 |
 
 ## 打歌、判定与曲库
 

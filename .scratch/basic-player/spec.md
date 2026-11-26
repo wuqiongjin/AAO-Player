@@ -6,8 +6,8 @@
 ## 里程碑切分
 
 - **M0 — 垂直切片与工程地基**：先打穿风险最高的 Expo Prebuild + Rust `wgpu` + Oboe/CoreAudio + 原生多点触控链路，实现真机 120Hz 加载本地 JSON 谱面并可敲击出声。
-- **M1 — 完整邦邦判定、校准、练习与本地成绩**：对齐 `sonolus-bandori-engine` 判定手感、处理倒流区/越界轨/负 beat、补全偏移校准与蓝牙键音开关、基础练习模式、原创默认资源包与本地成绩存档。
-- **M2 — 资源源与 Bestdori 离线曲库**：外部资源源 `manifest.json` / `.zip` 导入管理 + Bestdori 官方谱/社区谱浏览与本地离线缓存曲库（手机 + 平板双栏响应式）。
+- **M1 — 完整邦邦判定、校准、练习与本地成绩**：对齐 `sonolus-bandori-engine` 判定手感、处理倒流区/越界轨/负 beat、支持「AAO 规则 / Bestdori 社区规则」切换、补全偏移校准与蓝牙键音开关、基础练习模式、原创默认资源包与本地成绩存档。
+- **M2 — 资源源与 Bestdori 离线曲库**：外部 6 类资源源 `manifest.json` / `.zip` 导入管理 + Bestdori 官方谱/社区谱浏览与本地离线缓存曲库（全应用横屏，手机 + 平板响应式）。
 - **M3 — 跨端生态联动**：AAO Editor 局域网热推测谱（mDNS/扫码 + 音频哈希缓存 + 标记点起播）+ `aaoplayer://` Deep Link 与 `.aaopkg` 本地交换包入口。
 - **并行预研**：Bestdori `POST /api/post` 对音符自定义字段的保真边界实测，为未来滑条尾方向键与视觉变速/时停扩展规则铺路。
 

@@ -4,7 +4,7 @@
 
 ## Decisions-so-far
 
-- **架构与生态边界**（2026-11-26 定案）：详见 [ADR-0001](../../docs/adr/0001-架构选型与生态边界.md) —— React Native（Expo Prebuild）UI 壳 + Rust 跨端打歌核（`wgpu` + `Oboe`/`CoreAudio` + 原生触控）；Android APK + iOS 未签名 IPA；手机与平板一等适配；零内置版权包 + 外部资源源；谱面编译管线 + 解耦视觉流速轴。
+- **架构与生态边界**（2026-11-26 定案，2026-11-27 修订）：详见 [ADR-0001](../../docs/adr/0001-架构选型与生态边界.md) —— React Native（Expo Prebuild）UI 壳 + Rust 跨端打歌核（`wgpu` + `Oboe`/`CoreAudio` + 原生触控）；Android APK + iOS 未签名 IPA；全应用锁定横屏 + 手机/平板一等适配；零内置版权包 + 6 类外部资源源；谱面编译管线 + 解耦视觉流速轴 +「AAO 规则 / Bestdori 社区规则」双规则集切换。
 
 ## 里程碑与票清单
 
@@ -20,11 +20,11 @@
 - `open` [07-原创默认资源包与本地成绩存档](./issues/07-原创默认资源包与本地成绩存档.md) (`feature`, blocked by `04, 05`) — 零版权原创默认皮肤/判定字/基础键音 + 本地成绩数据库、结算页与 FAST/SLOW 统计。
 
 ### M2 — 资源源与 Bestdori 曲库
-- `open` [08-外部资源源协议与皮肤包管理](./issues/08-外部资源源协议与皮肤包管理.md) (`feature`, blocked by `04, 07`) — `manifest.json` 网址拉取、SHA-256 校验、本地 `.zip` 导入、分类切换与缺件兜底。
-- `open` [09-Bestdori曲库接入与离线缓存曲库](./issues/09-Bestdori曲库接入与离线缓存曲库.md) (`feature`, blocked by `01, 07`) — 复用 AAO Editor 协议层（原生 fetch 无 CORS），官方谱/社区谱搜索试玩 + 离线缓存曲库、收藏夹、缓存管理与平板双栏 UI。
+- `open` [08-外部资源源协议与皮肤包管理](./issues/08-外部资源源协议与皮肤包管理.md) (`feature`, blocked by `04, 07`) — 6 类 `manifest.json` 网址拉取、SHA-256 校验、本地 `.zip` 导入、分类切换与缺件兜底。
+- `open` [09-Bestdori曲库接入与离线缓存曲库](./issues/09-Bestdori曲库接入与离线缓存曲库.md) (`feature`, blocked by `01, 07`) — 复用 AAO Editor 协议层（原生 fetch 无 CORS），官方谱/社区谱搜索试玩 + 离线缓存曲库、收藏夹、缓存管理与横屏双栏 UI。
 
 ### M3 — 跨端生态联动
-- `open` [10-局域网测谱客户端联调](./issues/10-局域网测谱客户端联调.md) (`feature`, blocked by `06, 09`) — mDNS 发现 + 扫码配对、HTTP/WS 接收 AAO Editor 推送（音频 SHA-256 去重缓存 + 标记点起播）。
+- `open` [10-局域网测谱客户端联调](./issues/10-局域网测谱客户端联调.md) (`feature`, blocked by `06, 07`) — mDNS 发现 + 扫码配对、HTTP/WS 接收 AAO Editor 推送（音频 SHA-256 去重缓存 + 标记点起播）。
 - `open` [11-DeepLink与本地谱面交换包入口](./issues/11-DeepLink与本地谱面交换包入口.md) (`feature`, blocked by `02, 09`) — `aaoplayer://` URL Scheme 与 `.aaopkg` 本地包导入，预埋移动端编辑器联动通道。
 
 ### 并行预研（无前置阻塞）

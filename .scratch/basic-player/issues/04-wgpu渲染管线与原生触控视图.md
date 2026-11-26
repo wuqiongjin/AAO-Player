@@ -12,7 +12,7 @@
 ## 范围
 
 1. **原生视图与生命周期桥接（`modules/aao-engine-bridge`）**：
-   - Android 暴露 `SurfaceView` 句柄、iOS 暴露 `MTKView` / `CAMetalLayer` 给 `wgpu`，正确处理前后台切换、横竖屏旋转与退出销毁（零显存泄漏）。
+   - Android 暴露 `SurfaceView` 句柄、iOS 暴露 `MTKView` / `CAMetalLayer` 给 `wgpu`，正确处理前后台切换、横屏左右 180° 翻转与退出销毁（零显存泄漏）。
 2. **原生多点触控直通**：
    - Android 采集 `MotionEvent`（含 `getHistoricalX/Y/EventTime` 高刷历史点），iOS 采集 `UITouch`（含 coalesced touches），携带纳秒级硬件时间戳直传 Rust 环形队列，不经过 RN JS 线程。
 3. **手机与平板自适应场地几何**：

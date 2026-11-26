@@ -84,6 +84,7 @@ flowchart TB
     "fieldSkins": [],
     "backgrounds": [],
     "judgeSkins": [],
+    "effectSkins": [],
     "keySounds": []
   }
 }
@@ -95,7 +96,7 @@ flowchart TB
 - 音频按 `audioSha256` 命中本地缓存即跳过下载；WebSocket 预留上行回传通道供 V2 调试闭环使用。
 
 ### 3.3 本地交换包（`.aaopkg`）与 Deep Link
-- URL Scheme：`aaoplayer://play?package=<uri>&start=<sec>`、`aaoplayer://lan?...`、`aaoplayer://source?url=<manifestUrl>`。
+- URL Scheme：`aaoplayer://play?package=<uri>&start=<sec>&returnUrl=<scheme>`、`aaoplayer://lan?...`、`aaoplayer://source?url=<manifestUrl>`。
 - `.aaopkg`（ZIP）：`meta.json` + `chart.json` + 可选 `audio.*` + 可选 `cover.*`。
 
 ---
@@ -104,6 +105,7 @@ flowchart TB
 
 ```text
 AAO-Player/
+├── .github/workflows/          # Android APK 与 macOS 无证书未签名 IPA 构建流水线
 ├── CONTEXT.md
 ├── AGENTS.md
 ├── docs/
@@ -111,7 +113,7 @@ AAO-Player/
 │   ├── agents/
 │   └── research/
 ├── .scratch/basic-player/
-├── app/                        # Expo Router UI 壳（手机 + 平板双栏）
+├── app/                        # Expo Router UI 壳（全应用横屏，手机 + 平板双栏）
 ├── packages/
 │   └── community-bestdori/     # 复用自 AAO Editor 的 Bestdori 协议层
 ├── modules/
