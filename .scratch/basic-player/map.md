@@ -1,0 +1,38 @@
+# AAO Player V1 Map（决策与任务索引）
+
+> 按 `docs/agents/issue-tracker.md` 约定：本文件仅做决策与任务索引（一行指针 + 结论/状态），细节与过程记录一律写在各自票正文。
+
+## Decisions-so-far
+
+- **架构与生态边界**（2026-11-26 定案）：详见 [ADR-0001](../../docs/adr/0001-架构选型与生态边界.md) —— React Native（Expo Prebuild）UI 壳 + Rust 跨端打歌核（`wgpu` + `Oboe`/`CoreAudio` + 原生触控）；Android APK + iOS 未签名 IPA；手机与平板一等适配；零内置版权包 + 外部资源源；谱面编译管线 + 解耦视觉流速轴。
+
+## 里程碑与票清单
+
+### M0 — 垂直切片与工程地基
+- `open` [01-工程骨架与双端构建基线](./issues/01-工程骨架与双端构建基线.md) (`chore`) — Expo Prebuild + Rust Workspace + Android APK / iOS 未签名 IPA 构建基线。
+- `open` [02-谱面解析与编译管线](./issues/02-谱面解析与编译管线.md) (`feature`, blocked by `01`) — `aao-chart`：Bestdori JSON 解析、非单调滑条规范化、`BpmTimeline`、解耦 `TimeScaleTimeline`、滑条尾方向键融合 pass。
+- `open` [03-低延迟音频引擎与主时钟](./issues/03-低延迟音频引擎与主时钟.md) (`feature`, blocked by `01`) — `aao-audio`：Android Oboe + iOS CoreAudio 低延迟输出、BGM 解码、键音同刻归并/响度归一混音与音频主时钟。
+- `open` [04-wgpu渲染管线与原生触控视图](./issues/04-wgpu渲染管线与原生触控视图.md) (`feature`, blocked by `01, 02, 03`) — `aao-render` + Expo Native Module：`SurfaceView`/`MTKView` 120Hz `wgpu` 渲染、WGSL 滑条带体、原生多点触控直传与手机/平板自适应投影。
+
+### M1 — 核心判定、校准、练习与本地成绩
+- `open` [05-核心判定引擎与极端谱面边界](./issues/05-核心判定引擎与极端谱面边界.md) (`feature`, blocked by `02, 04`) — `aao-judge`：对齐邦邦/Sonolus 判定窗口、轨道区域占领滑条（含 SP 绿条）、Directional/Flick、倒流/越界轨/负 beat 口径。
+- `open` [06-延迟校准与打歌偏好设置](./issues/06-延迟校准与打歌偏好设置.md) (`feature`, blocked by `03, 04, 05`) — 听拍自动/手动偏移校准、独立键音开关/音量、流速/音符大小/轨宽/判定线纵移/镜像、基础练习模式（倍速/指定起播/无敌）。
+- `open` [07-原创默认资源包与本地成绩存档](./issues/07-原创默认资源包与本地成绩存档.md) (`feature`, blocked by `04, 05`) — 零版权原创默认皮肤/判定字/基础键音 + 本地成绩数据库、结算页与 FAST/SLOW 统计。
+
+### M2 — 资源源与 Bestdori 曲库
+- `open` [08-外部资源源协议与皮肤包管理](./issues/08-外部资源源协议与皮肤包管理.md) (`feature`, blocked by `04, 07`) — `manifest.json` 网址拉取、SHA-256 校验、本地 `.zip` 导入、分类切换与缺件兜底。
+- `open` [09-Bestdori曲库接入与离线缓存曲库](./issues/09-Bestdori曲库接入与离线缓存曲库.md) (`feature`, blocked by `01, 07`) — 复用 AAO Editor 协议层（原生 fetch 无 CORS），官方谱/社区谱搜索试玩 + 离线缓存曲库、收藏夹、缓存管理与平板双栏 UI。
+
+### M3 — 跨端生态联动
+- `open` [10-局域网测谱客户端联调](./issues/10-局域网测谱客户端联调.md) (`feature`, blocked by `06, 09`) — mDNS 发现 + 扫码配对、HTTP/WS 接收 AAO Editor 推送（音频 SHA-256 去重缓存 + 标记点起播）。
+- `open` [11-DeepLink与本地谱面交换包入口](./issues/11-DeepLink与本地谱面交换包入口.md) (`feature`, blocked by `02, 09`) — `aaoplayer://` URL Scheme 与 `.aaopkg` 本地包导入，预埋移动端编辑器联动通道。
+
+### 并行预研（无前置阻塞）
+- `open` [12-Bestdori自定义字段保真与扩展规则实测](./issues/12-Bestdori自定义字段保真与扩展规则实测.md) (`research`) — 实测 Bestdori `POST /api/post` 对各音符自定义字段的保真/拦截边界，沉淀「滑条尾方向键」与「BPM 扩展字段变速/时停」编码规范。
+
+## Fog（待后续实测或立项时展开的未知点）
+
+- 安卓主流国产机型在 Oboe `PerformanceMode::LowLatency` + `SharingMode::Exclusive` 下的实测往返延迟与蓝牙切换重连行为（票 03 实测）。
+- iOS 未签名 IPA 的 GitHub Actions macOS 无证书打包命令（`xcodebuild CODE_SIGNING_ALLOWED=NO`）与常见侧载工具（AltStore / SideStore / TrollStore）兼容性（票 01 实测）。
+- Bestdori 服务端对 `BPM` / `Single` / `Slide` 上额外自定义字段（字符串/数字/嵌套对象）的精确白名单或保留行为（票 12 实测）。
+- AAO Editor 侧配套能力（本仓外，需在 `bangdream-editor` 另开票）：① 将 `assets-sync` 快照导出为标准 `manifest.json` 资源源的脚本；② 局域网测谱本地服务端与推送 UI。
