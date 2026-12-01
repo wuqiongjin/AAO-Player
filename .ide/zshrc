@@ -1,0 +1,116 @@
+# AAO Player · CNB 云原生开发 shell 配置
+#
+# 由 .ide/Dockerfile 复制为 /root/.zshrc。只对交互式 zsh 生效：
+# zsh 的非交互调用只读 .zshenv，因此流水线 stage（bash scripts/bootstrap.sh ...）
+# 与任何脚本行为都不受本文件影响——这里不写构建逻辑。
+#
+# 刻意不装 oh-my-zsh：它每个 shell 启动要 fork 一堆插件与主题脚本。这里需要的
+# 补全、自动建议、语法高亮、git 别名都直接手写，启动开销在十几毫秒量级。
+
+# ---------------------------------------------------------------------------
+# 历史
+# ---------------------------------------------------------------------------
+HISTFILE="${ZDOTDIR:-$HOME}/.zsh_history"
+HISTSIZE=50000
+SAVEHIST=50000
+
+setopt HIST_IGNORE_ALL_DUPS    # 同一命令只留最后一次
+setopt HIST_IGNORE_SPACE       # 空格开头的命令不入历史（临时 token 用）
+setopt HIST_REDUCE_BLANKS
+setopt SHARE_HISTORY           # 多终端（VS Code 分屏、tmux）共享历史
+setopt AUTO_CD                 # 直接输目录名即切换
+setopt AUTO_PUSHD              # cd 自动压栈，配合 `cd -<Tab>`
+setopt PUSHD_IGNORE_DUPS
+setopt INTERACTIVE_COMMENTS    # 交互式也能用 # 注释
+setopt EXTENDED_GLOB
+setopt NO_BEEP
+
+# ---------------------------------------------------------------------------
+# 补全
+# ---------------------------------------------------------------------------
+autoload -Uz compinit
+compinit -i                    # -i：容器里 /workspace 属主可疑时跳过安全检查
+zstyle ':completion:*' matcher-list 'm:{a-z}={A-Za-z}'   # 大小写不敏感
+zstyle ':completion:*' menu select
+
+# ---------------------------------------------------------------------------
+# 提示符：cwd + git 分支（vcs_info，无需插件）
+# ---------------------------------------------------------------------------
+autoload -Uz vcs_info add-zsh-hook
+zstyle ':vcs_info:git:*' formats ' %F{yellow}%b%f'
+zstyle ':vcs_info:git:*' actionformats ' %F{yellow}%b|%F{red}%a%f'
+setopt PROMPT_SUBST
+_aao_precmd() { vcs_info }
+add-zsh-hook precmd _aao_precmd
+# 云上 pod 主机名每次都变、还很长，提示符只留 cwd + 分支
+PROMPT='%F{blue}%~%f${vcs_info_msg_0_} %F{magenta}%#%f '
+
+# ---------------------------------------------------------------------------
+# 基础别名
+# ---------------------------------------------------------------------------
+alias ls='ls --color=auto --group-directories-first'
+alias ll='ls -lh'
+alias la='ls -lhA'
+alias lt='ls -lht | head -n 20'
+alias grep='grep --color=auto'
+alias ..='cd ..'
+alias ...='cd ../..'
+
+# ---------------------------------------------------------------------------
+# git 别名（gst 等日常缩写）
+# ---------------------------------------------------------------------------
+alias gs='git status'
+alias gst='git status -sb'
+alias ga='git add'
+alias gaa='git add -A'
+alias gap='git add -p'
+alias gc='git commit -v'
+alias gcm='git commit -m'
+alias gca='git commit --amend --no-edit'
+alias gco='git checkout'
+alias gcb='git checkout -b'
+alias gsw='git switch'
+alias gd='git diff'
+alias gds='git diff --staged'
+alias gl='git log --oneline --graph --decorate -n 20'
+alias glo='git log --oneline -n 30'
+alias gp='git push'
+alias gpl='git pull --ff-only'
+alias gpf='git push --force-with-lease'
+alias grb='git rebase'
+alias grbi='git rebase -i'
+alias grbc='git rebase --continue'
+alias grba='git rebase --abort'
+alias grh='git reset --hard'
+alias gsta='git stash push -u'
+alias gstp='git stash pop'
+alias gstl='git stash list'
+alias gclean='git clean -fd'
+
+# 回到仓库根目录（在子目录里摸代码时很常用）
+groot() { cd "$(git rev-parse --show-toplevel)" || return 1 }
+
+# ---------------------------------------------------------------------------
+# 行编辑
+# ---------------------------------------------------------------------------
+# 上下方向键按"已输入前缀"搜索历史，而不是逐条翻
+autoload -Uz up-line-or-beginning-search down-line-or-beginning-search
+zle -N up-line-or-beginning-search
+zle -N down-line-or-beginning-search
+bindkey '^[[A' up-line-or-beginning-search
+bindkey '^[[B' down-line-or-beginning-search
+bindkey '^[OA' up-line-or-beginning-search     # 应用光标键模式下的方向键
+bindkey '^[OB' down-line-or-beginning-search
+
+# 自动建议（灰色显示历史里匹配的命令）；Ctrl+Space 采纳
+ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=244'
+if [[ -r /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh ]]; then
+  source /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh
+  bindkey '^ ' autosuggest-accept
+fi
+
+# 语法高亮必须在最后加载，否则会被后面的 bindkey 覆盖
+ZSH_HIGHLIGHT_HIGHLIGHTERS=(main brackets)
+if [[ -r /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]]; then
+  source /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
+fi

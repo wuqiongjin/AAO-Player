@@ -11,9 +11,9 @@
 
 ## 开发环境
 
-- **CNB 云原生开发（主构建环境）**：镜像由 `.ide/Dockerfile` 定义，`main` 分支变更 `.ide/**` 时自动推送 `dev-env`；`$: vscode` 直接引用该镜像，启动后自动跑 `scripts/bootstrap.sh --check` 与 `--deps`。
-- **Windows**：`powershell -ExecutionPolicy Bypass -File .\scripts\bootstrap.ps1` 自检；`-Fix` 补齐 JDK 17 / Node 24 / Rust 工具链 + Android targets / cargo-ndk / Android SDK（含 cmdline-tools 下载）。日常只在云端出包时，Windows 只需 `adb` 做真机验收。
-- **Linux/macOS 本地**：`bash scripts/bootstrap.sh --check`；`--fix` 可安装 Rust（rustup）与 cargo-ndk，JDK 与 Android cmdline-tools 需系统包管理器或手动安装。
+- **CNB 云原生开发（主构建环境）**：镜像定义在 `.ide/Dockerfile`，`.ide/**` 变更时自动重建；打开环境后自动跑一次环境自检与依赖安装。
+- **Windows**：`powershell -ExecutionPolicy Bypass -File .\scripts\bootstrap.ps1` 自检，`-Fix` 补齐 JDK 17 / Node 24 / Rust / Android SDK；只在云端出包时只需 `adb` 做真机验收。
+- **Linux/macOS**：`bash scripts/bootstrap.sh --check`；`--fix` 安装 Rust 与 cargo-ndk，JDK 与 Android cmdline-tools 需自行安装。
 - **版本基线**：Node 24 LTS、JDK 17、Expo SDK 58（RN 0.88）、compileSdk 37 / build-tools 37.0.0 / NDK 27.1.12297006；iOS 未签名 IPA 由 GitHub Actions macOS 承担。
 
 ## 文档与任务导航

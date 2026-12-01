@@ -1,0 +1,6 @@
+{
+  "cnb-welcome.locale": "zh-cn",
+  "terminal.integrated.suggest.enabled": true,
+  "terminal.integrated.shellIntegration.environmentReporting": true,
+  "workbench.secondarySideBar.defaultVisibility": "hidden"
+}
