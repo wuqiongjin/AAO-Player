@@ -5,11 +5,12 @@
 ## Decisions-so-far
 
 - **架构与生态边界**（2026-11-26 定案，2026-11-27 修订）：详见 [ADR-0001](../../docs/adr/0001-架构选型与生态边界.md) —— React Native（Expo Prebuild）UI 壳 + Rust 跨端打歌核（`wgpu` + `Oboe`/`CoreAudio` + 原生触控）；Android APK + iOS 未签名 IPA；全应用锁定横屏 + 手机/平板一等适配；零内置版权包 + 6 类外部资源源；谱面编译管线 + 解耦视觉流速轴 +「AAO 规则 / Bestdori 社区规则」双规则集切换。
+- **出包通道与开发环境**（2026-12-01 定案）：`cnb.cool` 主仓承载 Android 与测试流水线，另建 GitHub 镜像仓只跑 macOS 未签名 IPA；开发环境采用 CNB 云原生开发的预构建镜像（`.ide/Dockerfile`）+ `copy-on-write` 缓存卷 + 幂等引导脚本，不采用纯 `setup.sh`。详见 [票 01 Comments](./issues/01-工程骨架与双端构建基线.md)。
 
 ## 里程碑与票清单
 
 ### M0 — 垂直切片与工程地基
-- `open` [01-工程骨架与双端构建基线](./issues/01-工程骨架与双端构建基线.md) (`chore`) — Expo Prebuild + Rust Workspace + Android APK / iOS 未签名 IPA 构建基线。
+- `claimed` [01-工程骨架与双端构建基线](./issues/01-工程骨架与双端构建基线.md) (`chore`) — Expo Prebuild + Rust Workspace + CNB 云原生开发环境/构建缓存 + Android APK / iOS 未签名 IPA 构建基线。
 - `open` [02-谱面解析与编译管线](./issues/02-谱面解析与编译管线.md) (`feature`, blocked by `01`) — `aao-chart`：Bestdori JSON 解析、非单调滑条规范化、`BpmTimeline`、解耦 `TimeScaleTimeline`、滑条尾方向键融合 pass。
 - `open` [03-低延迟音频引擎与主时钟](./issues/03-低延迟音频引擎与主时钟.md) (`feature`, blocked by `01`) — `aao-audio`：Android Oboe + iOS CoreAudio 低延迟输出、BGM 解码、键音同刻归并/响度归一混音与音频主时钟。
 - `open` [04-wgpu渲染管线与原生触控视图](./issues/04-wgpu渲染管线与原生触控视图.md) (`feature`, blocked by `01, 02, 03`) — `aao-render` + Expo Native Module：`SurfaceView`/`MTKView` 120Hz `wgpu` 渲染、WGSL 滑条带体、原生多点触控直传与手机/平板自适应投影。

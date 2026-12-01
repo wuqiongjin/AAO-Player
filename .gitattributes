@@ -1,0 +1,15 @@
+* text=auto eol=lf
+
+# Windows 脚本保留 CRLF；其余（含 .sh / Dockerfile / .cnb.yml）强制 LF
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.sh text eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.zip binary
+*.apk binary
+*.ipa binary

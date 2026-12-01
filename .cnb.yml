@@ -1,0 +1,46 @@
+# AAO Player · CNB 流水线（cnb.cool 主仓）
+#
+# 分工：
+#   - Android 构建与常规测试：本文件（CNB Linux）
+#   - iOS 未签名 IPA：GitHub Actions macOS（不在本文件）
+#
+# 首次使用顺序：
+#   1. push 后等待「开发镜像」流水线成功（把 dev-env 推到 CNB 制品库）；
+#   2. 再点「云原生开发」，$: vscode 直接拉取该镜像，秒级启动。
+#   若镜像尚未构建，vscode 环境会因拉取失败而启动不了，重跑上面的流水线即可。
+
+$:
+  vscode:
+    - docker:
+        image: ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}/dev-env:latest
+        volumes:
+          # 只挂缓存子目录：整目录挂载会遮蔽镜像里的 cargo-ndk 等可执行文件
+          - /root/.cargo/registry:copy-on-write
+          - /root/.cargo/git:copy-on-write
+          # 同一构建节点内复用；跨节点不保证命中，工具链本身由镜像保证
+          - /root/.gradle:copy-on-write
+          - /root/.npm:copy-on-write
+      services:
+        - vscode
+      stages:
+        - name: 环境自检
+          script: bash scripts/bootstrap.sh --check
+        - name: 安装 JS 依赖
+          script: bash scripts/bootstrap.sh --deps
+
+main:
+  push:
+    - name: 开发镜像
+      # 只在镜像定义变化时重建，避免每次提交都跑十几分钟
+      ifModify:
+        - .ide/**
+      services:
+        - docker
+      stages:
+        - name: 构建并推送 dev-env
+          script: |
+            set -e
+            IMAGE="${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}/dev-env:latest"
+            docker login -u "${CNB_TOKEN_USER_NAME:-cnb}" -p "${CNB_TOKEN}" "${CNB_DOCKER_REGISTRY}" || true
+            docker build -t "$IMAGE" .ide
+            docker push "$IMAGE"

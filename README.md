@@ -9,6 +9,13 @@
 - **原生低延迟手感**：采用 **React Native（Expo Prebuild）UI 壳 + Rust 跨端打歌核（`wgpu` 渲染 + `Oboe`/`CoreAudio` 低延迟音频 + 原生多点触控）**，打歌热路径零 JS、零 GC。
 - **AAO 生态联动**：支持 Bestdori 官方/社区谱在线浏览与本地离线缓存、AAO Editor **局域网测谱**热推、以及未来「滑条尾部方向键」「视觉变速/时停」等 AAO 扩展规则。
 
+## 开发环境
+
+- **CNB 云原生开发（主构建环境）**：镜像由 `.ide/Dockerfile` 定义，`main` 分支变更 `.ide/**` 时自动推送 `dev-env`；`$: vscode` 直接引用该镜像，启动后自动跑 `scripts/bootstrap.sh --check` 与 `--deps`。
+- **Windows**：`powershell -ExecutionPolicy Bypass -File .\scripts\bootstrap.ps1` 自检；`-Fix` 补齐 JDK 17 / Node 24 / Rust 工具链 + Android targets / cargo-ndk / Android SDK（含 cmdline-tools 下载）。日常只在云端出包时，Windows 只需 `adb` 做真机验收。
+- **Linux/macOS 本地**：`bash scripts/bootstrap.sh --check`；`--fix` 可安装 Rust（rustup）与 cargo-ndk，JDK 与 Android cmdline-tools 需系统包管理器或手动安装。
+- **版本基线**：Node 24 LTS、JDK 17、Expo SDK 58（RN 0.88）、compileSdk 37 / build-tools 37.0.0 / NDK 27.1.12297006；iOS 未签名 IPA 由 GitHub Actions macOS 承担。
+
 ## 文档与任务导航
 
 - 领域术语表：[CONTEXT.md](./CONTEXT.md)
