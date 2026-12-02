@@ -2,14 +2,14 @@
 # Build the CNB dev-env image from versions.env (single source of truth).
 #
 # Usage:
-#   scripts/build-dev-image.sh [image-tag]
+#   scripts/build/build-dev-image.sh [image-tag]
 #
 # Defaults to the CNB image path when CNB_DOCKER_REGISTRY / CNB_REPO_SLUG_LOWERCASE
 # are set; otherwise requires an explicit tag argument (for local builds).
 
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
 . "${ROOT_DIR}/scripts/lib/env.sh"
@@ -28,7 +28,7 @@ if [ -z "$IMAGE" ] && [ -n "${CNB_DOCKER_REGISTRY:-}" ] && [ -n "${CNB_REPO_SLUG
   IMAGE="${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}/dev-env:latest"
 fi
 if [ -z "$IMAGE" ]; then
-  echo "Usage: scripts/build-dev-image.sh <image-tag>" >&2
+  echo "Usage: scripts/build/build-dev-image.sh <image-tag>" >&2
   echo "   (or set CNB_DOCKER_REGISTRY + CNB_REPO_SLUG_LOWERCASE)" >&2
   exit 2
 fi

@@ -30,14 +30,14 @@ tasks.register("ensureAaoRustLibs") {
         "Missing Rust native libraries in ${jniLibsDir}. Run `npm run rust:android` before Gradle when AAO_SKIP_RUST_BUILD=1."
       )
     }
-    def scriptFile = new File(repoRootDir, "scripts/build-rust-android.sh")
+    def scriptFile = new File(repoRootDir, "scripts/build/build-rust-android.sh")
     if (!scriptFile.exists()) {
       throw new GradleException("Rust build script not found at ${scriptFile}")
     }
     def isWindows = System.getProperty("os.name").toLowerCase().contains("windows")
     if (isWindows) {
       throw new GradleException(
-        "Missing Rust native libraries in ${jniLibsDir}. On Windows, run `bash scripts/build-rust-android.sh` first."
+        "Missing Rust native libraries in ${jniLibsDir}. On Windows, run `bash scripts/build/build-rust-android.sh` first."
       )
     }
     def process = new ProcessBuilder("bash", scriptFile.absolutePath, "--profile", "debug")

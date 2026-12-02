@@ -39,7 +39,7 @@
         npm run typecheck
         npm test
     - name: 编译 Rust Android JNI (Debug)
-      script: bash scripts/build-rust-android.sh --profile debug --abis arm64-v8a,x86_64
+      script: bash scripts/build/build-rust-android.sh --profile debug --abis arm64-v8a,x86_64
     - name: Expo Prebuild 与构建 Debug APK
       script: |
         set -euo pipefail
@@ -47,7 +47,7 @@
         npx expo prebuild --platform android --no-install
         (
           cd android
-          AAO_SKIP_RUST_BUILD=1 ./gradlew assembleDebug --init-script ../scripts/gradle-mirrors.init.gradle -PreactNativeArchitectures=arm64-v8a,x86_64 --no-daemon
+          AAO_SKIP_RUST_BUILD=1 ./gradlew assembleDebug --init-script ../scripts/ci/gradle-mirrors.init.gradle -PreactNativeArchitectures=arm64-v8a,x86_64 --no-daemon
         )
         mkdir -p dist
         cp android/app/build/outputs/apk/debug/app-debug.apk dist/AAOPlayer-debug.apk
@@ -63,7 +63,7 @@
     - https://cnb.cool/AsterPicker/AAO-Editor-Keystore/-/blob/main/env.yml
   stages:
     - name: 推送 main 与 tags
-      script: bash scripts/sync-to-github.sh
+      script: bash scripts/sync/sync-to-github.sh
 
 .github_release_sync_pipeline: &github_release_sync_pipeline
   <<: *dev_env_base
@@ -72,7 +72,7 @@
     - https://cnb.cool/AsterPicker/AAO-Editor-Keystore/-/blob/main/env.yml
   stages:
     - name: 从 GitHub Release 下载资产
-      script: bash scripts/sync-github-release-assets.sh
+      script: bash scripts/sync/sync-github-release-assets.sh
     - name: 创建或更新 CNB Release
       type: git:release
       options:
@@ -106,7 +106,7 @@ main:
         - .ide/**
         - versions.env
         - rust-toolchain.toml
-        - scripts/build-dev-image.sh
+        - scripts/build/build-dev-image.sh
         - scripts/lib/env.sh
       services:
         - docker
@@ -116,7 +116,7 @@ main:
             set -e
             IMAGE="${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}/dev-env:latest"
             docker login -u "${CNB_TOKEN_USER_NAME:-cnb}" -p "${CNB_TOKEN}" "${CNB_DOCKER_REGISTRY}" || true
-            bash scripts/build-dev-image.sh "$IMAGE"
+            bash scripts/build/build-dev-image.sh "$IMAGE"
             docker push "$IMAGE"
     - <<: *android_debug_pipeline
     - <<: *sync_github_pipeline

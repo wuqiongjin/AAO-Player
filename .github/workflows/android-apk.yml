@@ -117,7 +117,7 @@ jobs:
         run: cargo install cargo-ndk --locked
 
       - name: Build Rust JNI (Debug)
-        run: bash scripts/build-rust-android.sh --profile debug --abis arm64-v8a,x86_64
+        run: bash scripts/build/build-rust-android.sh --profile debug --abis arm64-v8a,x86_64
 
       - name: Expo Prebuild & assembleDebug
         run: |
@@ -197,7 +197,7 @@ jobs:
         run: cargo install cargo-ndk --locked
 
       - name: Build Rust JNI (Release)
-        run: bash scripts/build-rust-android.sh --profile release --abis arm64-v8a
+        run: bash scripts/build/build-rust-android.sh --profile release --abis arm64-v8a
 
       - name: Expo Prebuild & assembleRelease
         run: |

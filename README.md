@@ -11,10 +11,10 @@
 
 ## 开发环境
 
-- **CNB 云原生开发（主构建环境）**：镜像定义在 `.ide/Dockerfile`，`.ide/**` 变更时自动重建；打开环境后自动跑一次环境自检与依赖安装。镜像必须经 `scripts/build-dev-image.sh` 构建（它把 `versions.env` 以 `--build-arg` 注入），直接 `docker build .ide` 会因缺少版本参数而失败。
+- **CNB 云原生开发（主构建环境）**：镜像定义在 `.ide/Dockerfile`，`.ide/**` 变更时自动重建；打开环境后自动跑一次环境自检与依赖安装。镜像必须经 `scripts/build/build-dev-image.sh` 构建（它把 `versions.env` 以 `--build-arg` 注入），直接 `docker build .ide` 会因缺少版本参数而失败。
 - **Windows**：`powershell -ExecutionPolicy Bypass -File .\scripts\bootstrap.ps1` 自检，`-Fix` 补齐 JDK 17 / Node 24 / Rust / Android SDK；只在云端出包时只需 `adb` 做真机验收。
 - **Linux/macOS**：`bash scripts/bootstrap.sh --check`；`--fix` 安装 Rust 与 cargo-ndk，JDK 与 Android cmdline-tools 需自行安装。
-- **版本基线**：唯一来源为仓库根 `versions.env`（Node 主版本见 `.nvmrc`、Rust targets 见 `rust-toolchain.toml`）；当前为 Node 24 LTS（下限 24.3.0）/ JDK 17 / Expo SDK 58（RN 0.88）/ compileSdk 37 / build-tools 37.0.0 / NDK 27.1.12297006 / CMake 3.22.1。`scripts/bootstrap.{sh,ps1}`、`.ide/Dockerfile`（经 `scripts/build-dev-image.sh`）、`.cnb.yml` 与 GitHub Actions 均从这里读取，不再写死字面量。
+- **版本基线**：唯一来源为仓库根 `versions.env`（Node 主版本见 `.nvmrc`、Rust targets 见 `rust-toolchain.toml`）；当前为 Node 24 LTS（下限 24.3.0）/ JDK 17 / Expo SDK 58（RN 0.88）/ compileSdk 37 / build-tools 37.0.0 / NDK 27.1.12297006 / CMake 3.22.1。`scripts/bootstrap.{sh,ps1}`、`.ide/Dockerfile`（经 `scripts/build/build-dev-image.sh`）、`.cnb.yml` 与 GitHub Actions 均从这里读取，不再写死字面量。
 - **出包通道**：CNB 只保留测试、Debug 构建和云开发环境，正式 Release 不在 CNB 构建。GitHub 在 `v*` tag push 时构建 Android Release APK 与 iOS 未签名 IPA，并发布为 GitHub Release 资产；CNB `main` 分支页可通过 `.cnb/web_trigger.yml` 的按钮手动触发 Debug 构建，或输入版本号把 GitHub Release 资产同步到 CNB Release。main push 仍自动单向同步源码到 GitHub 镜像仓。同步令牌由 CNB 密钥仓库经 `imports` 注入，具体仓库路径与授权配置见 `.cnb.yml` 及密钥仓库本身，不在文档中展开。
 - **GitHub 镜像仓**：`main` push 跑 Android Debug 校验和 iOS 未签名 IPA（IPA artifact 保留 14 天）；Android Release artifact 仅在手动 `workflow_dispatch` 勾选 `build_release` 时产出（保留 14 天）。`v*` tag push 时 Android Release APK 和 iOS IPA 作为 GitHub Release 资产发布，不占 Actions artifact 500 MB 配额。
 

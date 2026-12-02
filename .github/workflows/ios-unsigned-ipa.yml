@@ -49,7 +49,7 @@ jobs:
         run: npm ci
 
       - name: Build Rust iOS XCFramework
-        run: bash scripts/build-rust-ios.sh --profile release --device-only
+        run: bash scripts/build/build-rust-ios.sh --profile release --device-only
 
       - name: Expo Prebuild (iOS)
         run: npx expo prebuild --platform ios --no-install

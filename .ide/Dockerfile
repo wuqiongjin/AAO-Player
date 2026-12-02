@@ -4,7 +4,7 @@
 #   ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}/dev-env:latest
 #
 # 版本口径唯一来源：仓库根 versions.env（Node 以 .nvmrc、Rust targets 以
-# rust-toolchain.toml 为准）。请通过 scripts/build-dev-image.sh 构建，脚本读取
+# rust-toolchain.toml 为准）。请通过 scripts/build/build-dev-image.sh 构建，脚本读取
 # versions.env 后以 --build-arg 传入；本文件不再写死版本字面量。
 FROM ubuntu:24.04
 
@@ -25,7 +25,7 @@ ARG CODE_SERVER_VERSION
 
 RUN for v in NODE_MAJOR JDK_MAJOR ANDROID_CMDLINE_TOOLS ANDROID_PLATFORM ANDROID_BUILD_TOOLS ANDROID_NDK_VERSION ANDROID_CMAKE_VERSION CODE_SERVER_VERSION; do \
       eval "value=\${$v:-}"; \
-      [ -n "$value" ] || { echo "Missing build arg: $v (use scripts/build-dev-image.sh)"; exit 1; }; \
+      [ -n "$value" ] || { echo "Missing build arg: $v (use scripts/build/build-dev-image.sh)"; exit 1; }; \
     done
 
 ENV LANG=C.UTF-8 \

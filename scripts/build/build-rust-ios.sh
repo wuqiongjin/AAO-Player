@@ -3,11 +3,11 @@
 # `modules/aao-engine-bridge/ios/Frameworks/AaoEngine.xcframework`.
 #
 # Usage:
-#   scripts/build-rust-ios.sh [--profile debug|release] [--device-only]
+#   scripts/build/build-rust-ios.sh [--profile debug|release] [--device-only]
 
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 for _lib in env.sh build-args.sh; do
   if [ -r "${ROOT_DIR}/scripts/lib/${_lib}" ]; then
     # shellcheck disable=SC1090
@@ -40,7 +40,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 if [ "$(uname -s)" != "Darwin" ]; then
-  echo "scripts/build-rust-ios.sh must be run on macOS (requires xcodebuild)." >&2
+  echo "scripts/build/build-rust-ios.sh must be run on macOS (requires xcodebuild)." >&2
   exit 1
 fi
 

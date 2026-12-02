@@ -3,11 +3,11 @@
 # into `modules/aao-engine-bridge/android/src/main/jniLibs/`.
 #
 # Usage:
-#   scripts/build-rust-android.sh [--profile debug|release] [--abis arm64-v8a,x86_64]
+#   scripts/build/build-rust-android.sh [--profile debug|release] [--abis arm64-v8a,x86_64]
 
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 for _lib in env.sh build-args.sh; do
   if [ -r "${ROOT_DIR}/scripts/lib/${_lib}" ]; then
     # shellcheck disable=SC1090

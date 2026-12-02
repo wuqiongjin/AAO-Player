@@ -4,14 +4,14 @@
 # 用法：
 #   RELEASE_TAG=v1.0.0 \
 #   GITHUB_TOKEN=xxx \
-#   bash scripts/sync-github-release-assets.sh
+#   bash scripts/sync/sync-github-release-assets.sh
 #
 # GitHub 令牌变量名兼容：GITHUB_TOKEN / GH_TOKEN / GITHUB_PAT / AAO_GITHUB_TOKEN。
 # 下载目录固定为 dist/github-release-assets/<tag>/assets，元数据放在同级目录，避免被误传。
 
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
 TOKEN_VAR=""
