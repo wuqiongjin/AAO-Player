@@ -1,0 +1,33 @@
+{
+  "expo": {
+    "name": "AAO Player",
+    "slug": "aao-player",
+    "version": "0.1.0",
+    "scheme": "aaoplayer",
+    "orientation": "landscape",
+    "userInterfaceStyle": "dark",
+    "icon": "./assets-default/icon.png",
+    "splash": {
+      "backgroundColor": "#0B1020"
+    },
+    "ios": {
+      "bundleIdentifier": "com.aao.player",
+      "supportsTablet": true,
+      "requireFullScreen": true
+    },
+    "android": {
+      "package": "com.aao.player",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets-default/adaptive-icon.png",
+        "backgroundColor": "#0B1020"
+      }
+    },
+    "plugins": [
+      "expo-router",
+      "./plugins/withAaoPlayerConfig"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

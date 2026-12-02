@@ -1,0 +1,7 @@
+{
+  "name": "aao-engine-bridge",
+  "version": "0.1.0",
+  "description": "Expo Native Module bridging React Native to AAO Player's Rust engine (JNI / C ABI).",
+  "main": "index.ts",
+  "private": true
+}

@@ -1,0 +1,45 @@
+// Gradle init script for CNB / China network environments.
+//
+// CNB's shared NAT exit IP gets HTTP 429 from repo.maven.apache.org (and
+// plugins.gradle.org/m2/ 302-redirects transitive dependencies back to
+// repo.maven.apache.org).
+//
+// 1. In `beforeSettings`, add Tencent Maven + Aliyun Gradle Plugin + Google Maven
+//    to `pluginManagement.repositories` so settings without an explicit
+//    `pluginManagement { repositories {} }` block do not fall back to implicit
+//    `gradlePluginPortal()`.
+// 2. Rewrite any `mavenCentral()` or `gradlePluginPortal()` URLs added later in
+//    settings, buildscripts, or projects to those mirrors.
+
+def TENCENT_MAVEN = "https://mirrors.cloud.tencent.com/nexus/repository/maven-public/"
+def ALIYUN_GRADLE_PLUGIN = "https://maven.aliyun.com/repository/gradle-plugin"
+
+def rewriteRepos = { RepositoryHandler repos ->
+    repos.all { ArtifactRepository repo ->
+        if (repo instanceof MavenArtifactRepository && repo.url != null) {
+            def url = repo.url.toString()
+            if (url.startsWith("https://repo.maven.apache.org/maven2") ||
+                url.startsWith("https://repo1.maven.org/maven2")) {
+                repo.url = uri(TENCENT_MAVEN)
+            } else if (url.startsWith("https://plugins.gradle.org/m2")) {
+                repo.url = uri(ALIYUN_GRADLE_PLUGIN)
+            }
+        }
+    }
+}
+
+gradle.beforeSettings { settings ->
+    settings.pluginManagement.repositories {
+        maven { url = uri(TENCENT_MAVEN) }
+        maven { url = uri(ALIYUN_GRADLE_PLUGIN) }
+        google()
+    }
+    rewriteRepos(settings.pluginManagement.repositories)
+    rewriteRepos(settings.buildscript.repositories)
+    rewriteRepos(settings.dependencyResolutionManagement.repositories)
+}
+
+gradle.allprojects { project ->
+    rewriteRepos(project.buildscript.repositories)
+    rewriteRepos(project.repositories)
+}

@@ -13,14 +13,13 @@ dist/
 web-build/
 *.local
 
-# Native builds & packages
-android/build/
-android/app/build/
-android/.gradle/
-android/local.properties
-ios/build/
-ios/Pods/
-ios/DerivedData/
+# Native builds & packages (CNG: android/ and ios/ are generated via `npx expo prebuild`)
+# All custom native code lives in `modules/` and `plugins/` (tracked in git).
+/android/
+/ios/
+modules/*/android/src/main/jniLibs/
+modules/*/android/build/
+modules/*/ios/Frameworks/
 *.apk
 *.aab
 *.ipa

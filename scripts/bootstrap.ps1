@@ -4,9 +4,9 @@
     AAO Player Windows 开发环境引导（幂等）。
 
 .DESCRIPTION
-    与 scripts/bootstrap.sh 的版本口径保持一致：
-      Node 24 LTS / JDK 17 / Rust stable + 4 个 Android target / cargo-ndk
-      Android compileSdk 37 / build-tools 37.0.0 / NDK 27.1.12297006 / CMake 3.22.1
+    版本唯一来源为仓库根 versions.env（Node/Rust targets 分别以 .nvmrc /
+    rust-toolchain.toml 为准），与 scripts/bootstrap.sh 共用同一份读取逻辑。
+    JDK 17 / Rust stable + 4 个 Android target / cargo-ndk 由 -Fix 补齐。
 
     默认只做检查；-Fix 才会安装缺失组件（winget / nvm / rustup / sdkmanager）。
 
@@ -32,18 +32,36 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 $OutputEncoding = [System.Text.Encoding]::UTF8
 
-$NodeMajor = 24
-$AndroidPlatform = 'android-37.0'
-$AndroidBuildTools = '37.0.0'
-$AndroidNdk = '27.1.12297006'
-$AndroidCmake = '3.22.1'
-$AndroidCmdlineTools = '15859902'
+# 从仓库根 versions.env 读取版本，禁止在此写死字面量
+$VersionsFile = Join-Path $RepoRoot 'versions.env'
+if (-not (Test-Path $VersionsFile)) { throw "缺少版本基线文件：$VersionsFile" }
+$Versions = @{}
+foreach ($Line in (Get-Content $VersionsFile)) {
+    if ($Line -match '^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*?)\s*$') {
+        $Versions[$Matches[1]] = $Matches[2]
+    }
+}
+function Get-Version([string]$Key) {
+    if (-not $Versions.ContainsKey($Key)) { throw "versions.env 缺少 $Key" }
+    return $Versions[$Key]
+}
+$NodeMajor = Get-Version 'AAO_NODE_MAJOR'
+$AndroidPlatform = Get-Version 'AAO_ANDROID_PLATFORM'
+$AndroidBuildTools = Get-Version 'AAO_ANDROID_BUILD_TOOLS'
+$AndroidNdk = Get-Version 'AAO_ANDROID_NDK_VERSION'
+$AndroidCmake = Get-Version 'AAO_ANDROID_CMAKE_VERSION'
+$AndroidCmdlineTools = Get-Version 'AAO_ANDROID_CMDLINE_TOOLS'
+# Rust targets 唯一来源：仓库根 rust-toolchain.toml
+$ToolchainFile = Join-Path $RepoRoot 'rust-toolchain.toml'
+if (-not (Test-Path $ToolchainFile)) { throw "缺少 Rust 工具链文件：$ToolchainFile" }
+$ToolchainText = Get-Content $ToolchainFile -Raw
+$TargetsMatch = [regex]::Match($ToolchainText, '(?ms)^\s*targets\s*=\s*\[(?<items>.*?)\]')
+if (-not $TargetsMatch.Success) { throw "rust-toolchain.toml 缺少 targets 数组" }
 $RustTargets = @(
-    'aarch64-linux-android',
-    'armv7-linux-androideabi',
-    'x86_64-linux-android',
-    'i686-linux-android'
+    [regex]::Matches($TargetsMatch.Groups['items'].Value, '"([^"]+)"') |
+        ForEach-Object { $_.Groups[1].Value }
 )
+if ($RustTargets.Count -eq 0) { throw "rust-toolchain.toml 的 targets 为空" }
 
 $script:Failures = New-Object System.Collections.ArrayList
 
@@ -69,9 +87,9 @@ function Test-Node {
     $version = $raw.Trim().TrimStart('v')
     $major = [int]($version.Split('.')[0])
     $ok = $false
-    if ($major -eq 22 -and [version]$version -ge [version]'22.13.0') { $ok = $true }
-    if ($major -eq 24 -and [version]$version -ge [version]'24.3.0') { $ok = $true }
-    if ($major -ge 26) { $ok = $true }
+    if ($major -eq 22 -and [version]$version -ge [version](Get-Version 'AAO_NODE_MIN_22')) { $ok = $true }
+    if ($major -eq 24 -and [version]$version -ge [version](Get-Version 'AAO_NODE_MIN_24')) { $ok = $true }
+    if ($major -ge 26 -and [version]$version -ge [version](Get-Version 'AAO_NODE_MIN_26')) { $ok = $true }
     if ($ok) {
         Write-Ok "Node.js v$version"
         return $true
@@ -80,7 +98,7 @@ function Test-Node {
         Write-Fail "Node.js v$version 是奇数版本，Expo SDK 58 不支持；请切到 24 LTS"
     }
     else {
-        Write-Fail "Node.js v$version 不满足 Expo SDK 58（^22.13.0 || ^24.3.0 || >=26.0.0）"
+        Write-Fail "Node.js v$version 不满足 Expo SDK 58（^$(Get-Version 'AAO_NODE_MIN_22') || ^$(Get-Version 'AAO_NODE_MIN_24') || >=$([int](Get-Version 'AAO_NODE_MIN_26'))）"
     }
     return $false
 }
@@ -115,19 +133,20 @@ function Find-Java {
 }
 
 function Test-Jdk {
+    $jdkMajor = [int](Get-Version 'AAO_JDK_MAJOR')
     $java = Find-Java
     if (-not $java) {
-        Write-Fail "未找到 JDK（需要 17+）"
+        Write-Fail "未找到 JDK（需要 $jdkMajor+）"
         return $false
     }
     $line = (& $java -version 2>&1 | Select-Object -First 1).ToString()
     if ($line -match 'version "(\d+)') {
         $major = [int]$Matches[1]
-        if ($major -ge 17) {
+        if ($major -ge $jdkMajor) {
             Write-Ok "JDK $major（$java）"
             return $true
         }
-        Write-Fail "JDK $major 过低，需要 17+"
+        Write-Fail "JDK $major 过低，需要 $jdkMajor+"
         return $false
     }
     Write-Fail "无法识别 JDK 版本：$line"
@@ -135,17 +154,19 @@ function Test-Jdk {
 }
 
 function Install-Jdk {
+    $jdkMajor = Get-Version 'AAO_JDK_MAJOR'
+    $wingetId = "EclipseAdoptium.Temurin.$jdkMajor.JDK"
     $winget = Get-Command winget.exe -ErrorAction SilentlyContinue
     if (-not $winget) {
-        Write-Warn "未找到 winget：请安装 JDK 17 并设置 JAVA_HOME"
+        Write-Warn "未找到 winget：请安装 JDK $jdkMajor 并设置 JAVA_HOME"
         return
     }
-    Write-Info "winget install EclipseAdoptium.Temurin.17.JDK"
-    & winget install --id EclipseAdoptium.Temurin.17.JDK --silent --accept-package-agreements --accept-source-agreements
+    Write-Info "winget install $wingetId"
+    & winget install --id $wingetId --silent --accept-package-agreements --accept-source-agreements
     if ($LASTEXITCODE -ne 0) { Write-Warn "JDK 安装失败"; return }
 
     $base = 'C:\Program Files\Eclipse Adoptium'
-    $jdk = Get-ChildItem -Path $base -Directory -Filter 'jdk-17*' -ErrorAction SilentlyContinue |
+    $jdk = Get-ChildItem -Path $base -Directory -Filter "jdk-$jdkMajor*" -ErrorAction SilentlyContinue |
         Sort-Object Name -Descending | Select-Object -First 1
     if ($jdk) {
         [Environment]::SetEnvironmentVariable('JAVA_HOME', $jdk.FullName, 'User')

@@ -1,0 +1,20 @@
+[workspace]
+members = [
+  "aao-chart",
+  "aao-judge",
+  "aao-audio",
+  "aao-render",
+  "aao-engine",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

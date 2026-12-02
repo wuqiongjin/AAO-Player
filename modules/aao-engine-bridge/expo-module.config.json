@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["AaoEngineBridgeModule"]
+  },
+  "android": {
+    "modules": ["com.aao.player.engine.AaoEngineBridgeModule"]
+  }
+}

@@ -12,19 +12,31 @@
 #   scripts/bootstrap.sh --deps               安装 JS 依赖（package.json 存在时）
 #   scripts/bootstrap.sh --check --no-android 跳过 Android 工具链（iOS / 纯 JS 场景）
 #
-# 注意：版本常量需与 .ide/Dockerfile 的 ARG、rust-toolchain.toml、.nvmrc 同步。
+# 注意：版本常量唯一来源为仓库根 versions.env（Node/Rust targets 分别以 .nvmrc /
+# rust-toolchain.toml 为准）；.ide/Dockerfile 的 ARG 与 .cnb.yml 均从该文件读取。
 
 set -uo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR" || exit 1
 
-ANDROID_PLATFORM="${AAO_ANDROID_PLATFORM:-android-37.0}"
-ANDROID_BUILD_TOOLS="${AAO_ANDROID_BUILD_TOOLS:-37.0.0}"
-ANDROID_NDK_VERSION="${AAO_ANDROID_NDK_VERSION:-27.1.12297006}"
-ANDROID_CMAKE_VERSION="${AAO_ANDROID_CMAKE_VERSION:-3.22.1}"
-NODE_MAJOR="${AAO_NODE_MAJOR:-24}"
-RUST_TARGETS=(aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android)
+if [ -r "${ROOT_DIR}/scripts/lib/env.sh" ]; then
+  # shellcheck disable=SC1091
+  . "${ROOT_DIR}/scripts/lib/env.sh"
+fi
+
+: "${AAO_ANDROID_PLATFORM:?versions.env 缺少 AAO_ANDROID_PLATFORM}"
+: "${AAO_ANDROID_BUILD_TOOLS:?versions.env 缺少 AAO_ANDROID_BUILD_TOOLS}"
+: "${AAO_ANDROID_NDK_VERSION:?versions.env 缺少 AAO_ANDROID_NDK_VERSION}"
+: "${AAO_ANDROID_CMAKE_VERSION:?versions.env 缺少 AAO_ANDROID_CMAKE_VERSION}"
+: "${AAO_NODE_MAJOR:?versions.env 缺少 AAO_NODE_MAJOR}"
+ANDROID_PLATFORM="${AAO_ANDROID_PLATFORM}"
+ANDROID_BUILD_TOOLS="${AAO_ANDROID_BUILD_TOOLS}"
+ANDROID_NDK_VERSION="${AAO_ANDROID_NDK_VERSION}"
+ANDROID_CMAKE_VERSION="${AAO_ANDROID_CMAKE_VERSION}"
+NODE_MAJOR="${AAO_NODE_MAJOR}"
+: "${AAO_RUST_TARGETS:?rust-toolchain.toml 缺少 targets，或 scripts/lib/env.sh 解析失败}"
+read -r -a RUST_TARGETS <<< "$AAO_RUST_TARGETS"
 
 MODE="check"
 WITH_ANDROID=1
@@ -69,15 +81,18 @@ check_node() {
   version="$(node --version 2>/dev/null | sed 's/^v//')"
   major="${version%%.*}"
 
-  if [ "$major" = "22" ] && ver_ge "$version" "22.13.0"; then
+  : "${AAO_NODE_MIN_22:?versions.env 缺少 AAO_NODE_MIN_22}"
+  : "${AAO_NODE_MIN_24:?versions.env 缺少 AAO_NODE_MIN_24}"
+  : "${AAO_NODE_MIN_26:?versions.env 缺少 AAO_NODE_MIN_26}"
+  if [ "$major" = "22" ] && ver_ge "$version" "$AAO_NODE_MIN_22"; then
     ok "Node.js v${version}"
     return 0
   fi
-  if [ "$major" = "24" ] && ver_ge "$version" "24.3.0"; then
+  if [ "$major" = "24" ] && ver_ge "$version" "$AAO_NODE_MIN_24"; then
     ok "Node.js v${version}"
     return 0
   fi
-  if [ "$major" = "26" ]; then
+  if [ "$major" = "26" ] && ver_ge "$version" "$AAO_NODE_MIN_26"; then
     ok "Node.js v${version}"
     return 0
   fi
@@ -85,7 +100,7 @@ check_node() {
   if [ "$major" = "25" ]; then
     fail "Node.js v${version} 是奇数版本，Expo SDK 58 不支持；请切到 24 LTS"
   else
-    fail "Node.js v${version} 不满足 Expo SDK 58（^22.13.0 || ^24.3.0 || >=26.0.0）"
+    fail "Node.js v${version} 不满足 Expo SDK 58（^${AAO_NODE_MIN_22} || ^${AAO_NODE_MIN_24} || >=${AAO_NODE_MIN_26%%.0.0}）"
   fi
   return 1
 }
@@ -131,15 +146,18 @@ check_jdk() {
 }
 
 fix_jdk() {
+  : "${AAO_JDK_MAJOR:?versions.env 缺少 AAO_JDK_MAJOR}"
+  local pkg="openjdk-${AAO_JDK_MAJOR}-jdk-headless"
+  local jvm_dir="/usr/lib/jvm/java-${AAO_JDK_MAJOR}-openjdk-amd64"
   if [ "$(uname -s)" = "Linux" ] && [ "$(id -u)" = "0" ] && command -v apt-get >/dev/null 2>&1; then
-    info "apt-get install openjdk-17-jdk-headless"
-    apt-get update && apt-get install -y --no-install-recommends openjdk-17-jdk-headless || return 1
-    if [ -d /usr/lib/jvm/java-17-openjdk-amd64 ]; then
-      export JAVA_HOME="/usr/lib/jvm/java-17-openjdk-amd64"
+    info "apt-get install ${pkg}"
+    apt-get update && apt-get install -y --no-install-recommends "$pkg" || return 1
+    if [ -d "$jvm_dir" ]; then
+      export JAVA_HOME="$jvm_dir"
     fi
     return 0
   fi
-  warn "请安装 JDK 17：Windows 用 winget install EclipseAdoptium.Temurin.17.JDK；macOS 用 brew install --cask temurin@17"
+  warn "请安装 JDK ${AAO_JDK_MAJOR}：Windows 用 winget install EclipseAdoptium.Temurin.${AAO_JDK_MAJOR}.JDK；macOS 用 brew install --cask temurin@${AAO_JDK_MAJOR}"
   return 1
 }
 

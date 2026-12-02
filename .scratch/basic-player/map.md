@@ -5,7 +5,11 @@
 ## Decisions-so-far
 
 - **架构与生态边界**（2026-11-26 定案，2026-11-27 修订）：详见 [ADR-0001](../../docs/adr/0001-架构选型与生态边界.md) —— React Native（Expo Prebuild）UI 壳 + Rust 跨端打歌核（`wgpu` + `Oboe`/`CoreAudio` + 原生触控）；Android APK + iOS 未签名 IPA；全应用锁定横屏 + 手机/平板一等适配；零内置版权包 + 6 类外部资源源；谱面编译管线 + 解耦视觉流速轴 +「AAO 规则 / Bestdori 社区规则」双规则集切换。
-- **出包通道与开发环境**（2026-12-01 定案）：`cnb.cool` 主仓承载 Android 与测试流水线，另建 GitHub 镜像仓只跑 macOS 未签名 IPA；开发环境采用 CNB 云原生开发的预构建镜像（`.ide/Dockerfile`）+ `copy-on-write` 缓存卷 + 幂等引导脚本，不采用纯 `setup.sh`。详见 [票 01 Comments](./issues/01-工程骨架与双端构建基线.md)。
+- **出包通道**（2026-12-01 定案·用户，2026-12-02 修订·用户）：`cnb.cool` 主仓承载 Android 与测试流水线（Debug/Release APK 上传 commit 附件），GitHub 镜像仓跑 macOS 未签名 IPA。2026-12-02 用户拍板追加 GitHub Android 兜底：`android-apk.yml` push 跑测试 + Debug APK、手动触发可追加 Release APK。CNB 仍为日常主通道。iOS 未签名 IPA workflow 不变。
+- **GitHub Android 产物策略**（2026-12-02 定案·用户）：因 GitHub Free 制品存储仅 500MB（账户级共享），push 的 Debug job 只做构建+签名校验、**不上传 artifact**；仅手动触发的 Release job 上传 artifact（14 天），作为 CNB 不可用时的可安装兜底包。日常 Debug/Release 出包仍走 CNB commit 附件。此条收窄了上条 2026-12-01 决策中"产物上传 artifacts"的范围，经用户确认。
+- **CNB → GitHub 源码同步**（2026-12-02 定案·用户）：CNB main push 自动 + `web_trigger_sync_github` 手动，单向同步 main 与 tags 到 GitHub 镜像仓；令牌来自 CNB 密钥仓库（经 `imports` 注入，授权配置在密钥仓库侧完成）。配置细节见 `.cnb.yml` 与 `scripts/sync-to-github.sh`，不在此展开。
+- **开发环境**（2026-12-01 本轮实现口径·待验收）：采用 CNB 云原生开发的预构建镜像（`.ide/Dockerfile`）+ `copy-on-write` 缓存卷 + 幂等引导脚本，不采用纯 `setup.sh`。**尚未经用户拍板**，CNB 镜像重建与二次启动缓存命中未实跑。详见 [票 01 Comments](./issues/01-工程骨架与双端构建基线.md)。
+- **构建基线落地口径**（2026-12-02 实现·待验收，非定案）：纯 CNG（`/android`、`/ios` 与编译产物 gitignore，自定义原生代码收拢在 `modules/` 与 `plugins/`）；Rust Workspace 5 member + `aao-engine` 统一 FFI（JNI + C ABI）；CNB 两条 APK 流水线通过 `gradle-mirrors.init.gradle`（Maven Central → 腾讯云、`plugins.gradle.org` → 阿里云）绕开共享出口 IP 429。本地已实测 Debug/Release APK 构建与签名，真机安装 / iOS IPA 实跑 / 镜像重建仍未验收，详见 [票 01 实现记录](./issues/01-工程骨架与双端构建基线.md)。
 
 ## 里程碑与票清单
 

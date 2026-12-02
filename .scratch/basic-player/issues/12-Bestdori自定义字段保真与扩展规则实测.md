@@ -7,7 +7,7 @@
 
 ## 目标
 
-在正式定型「滑条尾部方向键」「`BPM` 音符携带自定义字段实现视觉变速/时停」等 AAO 生态扩展规则前，对 Bestdori 写路径（`POST /api/post`）与读路径（`GET /api/post/details`）进行小样本真实保真测试，并验证主流旧模拟器（Bestdori 网页模拟器、Sonolus）对带扩展字段谱面的降级表现。
+在正式定型「复合滑尾方向键」「`BPM` 音符携带自定义字段实现视觉流速轴变速与 `0.0` 真时停」等 AAO 生态扩展规则前，对 Bestdori 写路径（`POST /api/post`）与读路径（`GET /api/post/details`）进行小样本真实保真测试，并验证主流旧模拟器（Bestdori 网页模拟器、Sonolus）对带扩展字段谱面的降级表现。
 
 ## 调研清单
 

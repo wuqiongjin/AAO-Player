@@ -3,23 +3,30 @@
 # 由 .cnb.yml 在 main 分支且 .ide/** 变更时自动构建并推送：
 #   ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}/dev-env:latest
 #
-# 版本口径与 scripts/bootstrap.sh、rust-toolchain.toml、.nvmrc 保持一致；
-# 改这里的版本必须同步改那两处，否则云端与 Windows 会漂移。
+# 版本口径唯一来源：仓库根 versions.env（Node 以 .nvmrc、Rust targets 以
+# rust-toolchain.toml 为准）。请通过 scripts/build-dev-image.sh 构建，脚本读取
+# versions.env 后以 --build-arg 传入；本文件不再写死版本字面量。
 FROM ubuntu:24.04
 
 ARG DEBIAN_FRONTEND=noninteractive
-ARG NODE_MAJOR=24
+ARG NODE_MAJOR
+ARG JDK_MAJOR
 ARG ANDROID_SDK_ROOT=/opt/android-sdk
-ARG ANDROID_CMDLINE_TOOLS=15859902
-# RN 0.88.1 / Expo SDK 58 的实际 pin：compileSdk 37 / build-tools 37.0.0 / NDK 27.1.12297006
-# 注意：API 37 的 SDK 包名带次版本号，是 platforms;android-37.0
-ARG ANDROID_PLATFORM=android-37.0
-ARG ANDROID_BUILD_TOOLS=37.0.0
-ARG ANDROID_NDK_VERSION=27.1.12297006
+ARG ANDROID_CMDLINE_TOOLS
+# RN 0.88.1 / Expo SDK 58 的实际 pin 来自 versions.env；API 37 的 SDK 包名带
+# 次版本号，是 platforms;android-37.0
+ARG ANDROID_PLATFORM
+ARG ANDROID_BUILD_TOOLS
+ARG ANDROID_NDK_VERSION
 # AGP 9.2.1 的默认 CMake 版本（已从 AGP 包内常量核对）
-ARG ANDROID_CMAKE_VERSION=3.22.1
+ARG ANDROID_CMAKE_VERSION
 # 与 CNB 官方默认环境同版本：升级前先确认 cnb-welcome / coding-copilot 扩展仍兼容
-ARG CODE_SERVER_VERSION=4.138.0
+ARG CODE_SERVER_VERSION
+
+RUN for v in NODE_MAJOR JDK_MAJOR ANDROID_CMDLINE_TOOLS ANDROID_PLATFORM ANDROID_BUILD_TOOLS ANDROID_NDK_VERSION ANDROID_CMAKE_VERSION CODE_SERVER_VERSION; do \
+      eval "value=\${$v:-}"; \
+      [ -n "$value" ] || { echo "Missing build arg: $v (use scripts/build-dev-image.sh)"; exit 1; }; \
+    done
 
 ENV LANG=C.UTF-8 \
     LANGUAGE=C.UTF-8 \
@@ -28,10 +35,10 @@ ENV LANG=C.UTF-8 \
     ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT} \
     ANDROID_HOME=${ANDROID_SDK_ROOT} \
     ANDROID_NDK_HOME=${ANDROID_SDK_ROOT}/ndk/${ANDROID_NDK_VERSION} \
-    JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 \
+    JAVA_HOME=/usr/lib/jvm/java-${JDK_MAJOR}-openjdk-amd64 \
     CARGO_HOME=/root/.cargo \
     RUSTUP_HOME=/usr/local/rustup \
-    PATH=/usr/lib/jvm/java-17-openjdk-amd64/bin:${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin:${ANDROID_SDK_ROOT}/platform-tools:/root/.cargo/bin:${PATH}
+    PATH=/usr/lib/jvm/java-${JDK_MAJOR}-openjdk-amd64/bin:${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin:${ANDROID_SDK_ROOT}/platform-tools:/root/.cargo/bin:${PATH}
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         bind9-dnsutils \
@@ -48,7 +55,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         locales \
         lsof \
         net-tools \
-        openjdk-17-jdk-headless \
+        openjdk-${JDK_MAJOR}-jdk-headless \
         openssh-server \
         pkg-config \
         python3 \
@@ -82,15 +89,13 @@ ENV UV_INSTALL_DIR=/usr/local/bin
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh \
     && uv --version
 
-# Rust stable + 四个 Android target + cargo-ndk
+# Rust stable + targets（唯一来源 rust-toolchain.toml，经 build-dev-image.sh 传入）+ cargo-ndk
+ARG RUST_TARGETS
+RUN test -n "${RUST_TARGETS}" || { echo "Missing build arg: RUST_TARGETS"; exit 1; }
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
         | sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable \
     && rustup component add clippy rustfmt \
-    && rustup target add \
-        aarch64-linux-android \
-        armv7-linux-androideabi \
-        x86_64-linux-android \
-        i686-linux-android \
+    && rustup target add ${RUST_TARGETS} \
     && cargo install cargo-ndk --locked
 
 # Android 命令行工具；dl.google.com 不可达时回退腾讯云镜像
@@ -141,5 +146,30 @@ COPY settings.json /root/.vscode-server/data/Machine/settings.json
 # code-server 的集成终端在 Linux 上按 process.env.SHELL 选默认 shell，上面已设为 zsh
 COPY zshrc /root/.zshrc
 RUN zsh -n /root/.zshrc
+
+# 持久化工具链环境变量，避免 Remote-SSH / 非登录 Shell 丢失 Docker ENV
+RUN printf '%s\n' \
+        "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT}" \
+        "ANDROID_HOME=${ANDROID_SDK_ROOT}" \
+        "ANDROID_NDK_HOME=${ANDROID_SDK_ROOT}/ndk/${ANDROID_NDK_VERSION}" \
+        "JAVA_HOME=/usr/lib/jvm/java-${JDK_MAJOR}-openjdk-amd64" \
+        "CARGO_HOME=/root/.cargo" \
+        "RUSTUP_HOME=/usr/local/rustup" \
+        "PATH=/usr/lib/jvm/java-${JDK_MAJOR}-openjdk-amd64/bin:${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin:${ANDROID_SDK_ROOT}/platform-tools:/root/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+    > /etc/environment \
+    && printf '%s\n' \
+        "export ANDROID_SDK_ROOT=\"\${ANDROID_SDK_ROOT:-${ANDROID_SDK_ROOT}}\"" \
+        "export ANDROID_HOME=\"\${ANDROID_HOME:-${ANDROID_SDK_ROOT}}\"" \
+        "export ANDROID_NDK_HOME=\"\${ANDROID_NDK_HOME:-${ANDROID_SDK_ROOT}/ndk/${ANDROID_NDK_VERSION}}\"" \
+        "export JAVA_HOME=\"\${JAVA_HOME:-/usr/lib/jvm/java-${JDK_MAJOR}-openjdk-amd64}\"" \
+        "export CARGO_HOME=\"\${CARGO_HOME:-/root/.cargo}\"" \
+        "export RUSTUP_HOME=\"\${RUSTUP_HOME:-/usr/local/rustup}\"" \
+        'case ":$PATH:" in *":$CARGO_HOME/bin:"*) ;; *) export PATH="$CARGO_HOME/bin:$PATH" ;; esac' \
+        'case ":$PATH:" in *":$JAVA_HOME/bin:"*) ;; *) export PATH="$JAVA_HOME/bin:$PATH" ;; esac' \
+        'case ":$PATH:" in *":$ANDROID_HOME/platform-tools:"*) ;; *) export PATH="$ANDROID_HOME/platform-tools:$PATH" ;; esac' \
+        'case ":$PATH:" in *":$ANDROID_HOME/cmdline-tools/latest/bin:"*) ;; *) export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH" ;; esac' \
+    > /etc/profile.d/aao-env.sh \
+    && chmod 644 /etc/profile.d/aao-env.sh \
+    && printf '\n[ -r /etc/profile.d/aao-env.sh ] && . /etc/profile.d/aao-env.sh\n' >> /etc/zsh/zshenv
 
 WORKDIR /workspace

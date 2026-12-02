@@ -1,0 +1,58 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.aao.player'
+version = '0.1.0'
+
+android {
+  namespace "com.aao.player.engine"
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+    consumerProguardFiles 'consumer-rules.pro'
+  }
+}
+
+def jniLibsDir = file("${projectDir}/src/main/jniLibs")
+def skipRustBuild = (System.getenv("AAO_SKIP_RUST_BUILD") ?: "0") == "1"
+def repoRootDir = rootProject.projectDir.parentFile
+
+tasks.register("ensureAaoRustLibs") {
+  doLast {
+    def hasLibs = jniLibsDir.exists() && fileTree(jniLibsDir).matching { include "**/libaao_engine.so" }.files.size() > 0
+    if (hasLibs) {
+      return
+    }
+    if (skipRustBuild) {
+      throw new GradleException(
+        "Missing Rust native libraries in ${jniLibsDir}. Run `npm run rust:android` before Gradle when AAO_SKIP_RUST_BUILD=1."
+      )
+    }
+    def scriptFile = new File(repoRootDir, "scripts/build-rust-android.sh")
+    if (!scriptFile.exists()) {
+      throw new GradleException("Rust build script not found at ${scriptFile}")
+    }
+    def isWindows = System.getProperty("os.name").toLowerCase().contains("windows")
+    if (isWindows) {
+      throw new GradleException(
+        "Missing Rust native libraries in ${jniLibsDir}. On Windows, run `bash scripts/build-rust-android.sh` first."
+      )
+    }
+    def process = new ProcessBuilder("bash", scriptFile.absolutePath, "--profile", "debug")
+      .directory(repoRootDir)
+      .inheritIO()
+      .start()
+    def exitCode = process.waitFor()
+    if (exitCode != 0) {
+      throw new GradleException("build-rust-android.sh failed with exit code ${exitCode}")
+    }
+  }
+}
+
+preBuild.dependsOn(tasks.named("ensureAaoRustLibs"))
+
+dependencies {
+  implementation 'com.facebook.react:react-android'
+}

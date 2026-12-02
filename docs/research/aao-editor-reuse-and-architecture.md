@@ -105,7 +105,7 @@ flowchart TB
 
 ```text
 AAO-Player/
-├── .github/workflows/          # Android APK 与 macOS 无证书未签名 IPA 构建流水线
+├── .github/workflows/          # 仅 macOS 无证书未签名 IPA（Android APK 在 CNB 主仓，2026-12-01 定案）
 ├── CONTEXT.md
 ├── AGENTS.md
 ├── docs/

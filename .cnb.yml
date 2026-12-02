@@ -2,24 +2,112 @@
 #
 # 分工：
 #   - Android 构建与常规测试：本文件（CNB Linux）
-#   - iOS 未签名 IPA：GitHub Actions macOS（不在本文件）
+#   - iOS 未签名 IPA：GitHub Actions macOS（.github/workflows/ios-unsigned-ipa.yml）
 #
 # 首次使用顺序：
 #   1. push 后等待「开发镜像」流水线成功（把 dev-env 推到 CNB 制品库）；
 #   2. 再点「云原生开发」，$: vscode 直接拉取该镜像，秒级启动。
 #   若镜像尚未构建，vscode 环境会因拉取失败而启动不了，重跑上面的流水线即可。
 
+.dev_env_base: &dev_env_base
+  docker:
+    image: ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}/dev-env:latest
+    volumes:
+      # 只挂缓存子目录：整目录挂载会遮蔽镜像里的 cargo-ndk 等可执行文件
+      - /root/.cargo/registry:copy-on-write
+      - /root/.cargo/git:copy-on-write
+      # 同一构建节点内复用；跨节点不保证命中，工具链本身由镜像保证
+      - /root/.gradle:copy-on-write
+      - /root/.npm:copy-on-write
+
+.android_debug_pipeline: &android_debug_pipeline
+  <<: *dev_env_base
+  name: 测试与 Android Debug APK
+  stages:
+    - name: 环境自检与 JS 依赖
+      script: bash scripts/bootstrap.sh --check --deps
+    - name: Rust 测试与 Clippy
+      script: |
+        set -euo pipefail
+        source scripts/lib/env.sh
+        cargo test --manifest-path engine/Cargo.toml --workspace
+        cargo clippy --manifest-path engine/Cargo.toml --workspace --all-targets -- -D warnings
+    - name: TypeScript 检查与 Jest 单测
+      script: |
+        set -euo pipefail
+        npm run typecheck
+        npm test
+    - name: 编译 Rust Android JNI (Debug)
+      script: bash scripts/build-rust-android.sh --profile debug --abis arm64-v8a,x86_64
+    - name: Expo Prebuild 与构建 Debug APK
+      script: |
+        set -euo pipefail
+        source scripts/lib/env.sh
+        npx expo prebuild --platform android --no-install
+        (
+          cd android
+          AAO_SKIP_RUST_BUILD=1 ./gradlew assembleDebug --init-script ../scripts/gradle-mirrors.init.gradle -PreactNativeArchitectures=arm64-v8a,x86_64 --no-daemon
+        )
+        mkdir -p dist
+        cp android/app/build/outputs/apk/debug/app-debug.apk dist/AAOPlayer-debug.apk
+        ls -lh dist/AAOPlayer-debug.apk
+        unzip -l dist/AAOPlayer-debug.apk | grep 'libaao_engine.so'
+    - name: 上传 Debug APK 附件
+      image: cnbcool/attachments:latest
+      settings:
+        type: UPLOAD
+        attachments:
+          - ./dist/AAOPlayer-debug.apk
+
+# 同步源码到 GitHub 镜像仓：push 自动 + web_trigger 手动兜底。
+# 令牌来自密钥仓库，经 imports 注入；env.yml 需 allow_slugs 放行本仓库。
+.sync_github_pipeline: &sync_github_pipeline
+  name: 同步源码到 GitHub
+  imports:
+    - https://cnb.cool/AsterPicker/AAO-Editor-Keystore/-/blob/main/env.yml
+  stages:
+    - name: 推送 main 与 tags
+      script: bash scripts/sync-to-github.sh
+
+.android_release_pipeline: &android_release_pipeline
+  <<: *dev_env_base
+  name: Android Release APK
+  stages:
+    - name: 环境自检与 JS 依赖
+      script: bash scripts/bootstrap.sh --check --deps
+    - name: Rust 与 JS 测试校验
+      script: |
+        set -euo pipefail
+        source scripts/lib/env.sh
+        cargo test --manifest-path engine/Cargo.toml --workspace
+        npm run typecheck
+        npm test
+    - name: 编译 Rust Android JNI (Release arm64-v8a)
+      script: bash scripts/build-rust-android.sh --profile release --abis arm64-v8a
+    - name: Expo Prebuild 与构建 Release APK
+      script: |
+        set -euo pipefail
+        source scripts/lib/env.sh
+        npx expo prebuild --platform android --no-install
+        (
+          cd android
+          AAO_SKIP_RUST_BUILD=1 ./gradlew assembleRelease --init-script ../scripts/gradle-mirrors.init.gradle -PreactNativeArchitectures=arm64-v8a --no-daemon
+        )
+        mkdir -p dist
+        cp android/app/build/outputs/apk/release/app-release.apk dist/AAOPlayer-release.apk
+        ls -lh dist/AAOPlayer-release.apk
+        unzip -l dist/AAOPlayer-release.apk | grep 'lib/arm64-v8a/libaao_engine.so'
+        "${ANDROID_HOME}/build-tools/${AAO_ANDROID_BUILD_TOOLS}/apksigner" verify dist/AAOPlayer-release.apk
+    - name: 上传 Release APK 附件
+      image: cnbcool/attachments:latest
+      settings:
+        type: UPLOAD
+        attachments:
+          - ./dist/AAOPlayer-release.apk
+
 $:
   vscode:
-    - docker:
-        image: ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}/dev-env:latest
-        volumes:
-          # 只挂缓存子目录：整目录挂载会遮蔽镜像里的 cargo-ndk 等可执行文件
-          - /root/.cargo/registry:copy-on-write
-          - /root/.cargo/git:copy-on-write
-          # 同一构建节点内复用；跨节点不保证命中，工具链本身由镜像保证
-          - /root/.gradle:copy-on-write
-          - /root/.npm:copy-on-write
+    - <<: *dev_env_base
       services:
         - vscode
       stages:
@@ -34,6 +122,10 @@ main:
       # 只在镜像定义变化时重建，避免每次提交都跑十几分钟
       ifModify:
         - .ide/**
+        - versions.env
+        - rust-toolchain.toml
+        - scripts/build-dev-image.sh
+        - scripts/lib/env.sh
       services:
         - docker
       stages:
@@ -42,5 +134,20 @@ main:
             set -e
             IMAGE="${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}/dev-env:latest"
             docker login -u "${CNB_TOKEN_USER_NAME:-cnb}" -p "${CNB_TOKEN}" "${CNB_DOCKER_REGISTRY}" || true
-            docker build -t "$IMAGE" .ide
+            bash scripts/build-dev-image.sh "$IMAGE"
             docker push "$IMAGE"
+    - <<: *android_debug_pipeline
+    - <<: *sync_github_pipeline
+
+  pull_request:
+    - <<: *android_debug_pipeline
+
+  web_trigger_release:
+    - <<: *android_release_pipeline
+
+  web_trigger_sync_github:
+    - <<: *sync_github_pipeline
+
+"v*":
+  tag_push:
+    - <<: *android_release_pipeline
