@@ -86,8 +86,11 @@ jobs:
         with:
           workspaces: engine -> target
 
+      # 覆盖默认的 `tools platform-tools`：legacy `tools` 包已从 SDK 仓库下架。
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
       - name: Install pinned SDK packages from versions.env
         run: |
@@ -166,8 +169,11 @@ jobs:
         with:
           workspaces: engine -> target
 
+      # 覆盖默认的 `tools platform-tools`：legacy `tools` 包已从 SDK 仓库下架。
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
       - name: Install pinned SDK packages from versions.env
         run: |
