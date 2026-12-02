@@ -1,0 +1,23 @@
+branch:
+  - reg: ^main$
+    buttons:
+      - name: 手动 Debug 构建
+        description: 运行测试并构建 Debug APK，不上传附件
+        event: web_trigger_debug
+        groupName: 构建
+        isDefault: true
+      - name: 同步 GitHub Release 到 CNB
+        description: 下载 GitHub Release 资产并上传为 CNB Release 附件
+        event: web_trigger_sync_release
+        groupName: 发布
+        inputs:
+          RELEASE_TAG:
+            name: 版本号
+            description: 已发布的 GitHub Release tag，例如 v1.0.0
+            type: input
+            required: true
+            placeholder: v1.0.0
+      - name: 同步到 GitHub
+        description: 手动同步 main 与 tags 到 GitHub 镜像仓
+        event: web_trigger_sync_github
+        groupName: 维护

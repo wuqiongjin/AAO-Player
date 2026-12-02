@@ -1,15 +1,17 @@
 name: Android APK
 
 # GitHub 镜像仓的 Android 流水线（源码由 CNB 单向同步而来）：
-#   - push：测试 + Debug APK 构建与签名校验，**不上传制品**（验证同步链路完整性）；
-#   - workflow_dispatch：可额外产出 Release APK（arm64-v8a，debug keystore 回退签名）
-#     并上传 artifact，作为 CNB 不可用时的可安装兜底包。
-# CNB 主仓 (.cnb.yml) 仍是日常出包通道：Debug/Release APK 均上传为 commit 附件。
+#   - main push：测试 + Debug APK 构建与签名校验，**不上传制品**；
+#   - workflow_dispatch：可额外产出 Release APK artifact（arm64-v8a，debug keystore 回退签名）；
+#   - v* tag push：产出 Release APK 并发布为 GitHub Release 资产，作为正式来源。
+# 正式 Release 由 GitHub 发布；CNB 只手动同步资产。
 
 on:
   push:
     branches:
       - main
+    tags:
+      - 'v*'
   workflow_dispatch:
     inputs:
       build_release:
@@ -20,6 +22,10 @@ on:
 concurrency:
   group: android-apk-${{ github.ref }}
   cancel-in-progress: true
+
+permissions:
+  contents: write
+  actions: write
 
 jobs:
   verify:
@@ -131,14 +137,11 @@ jobs:
           unzip -l "$APK" | grep 'libaao_engine.so'
           "${ANDROID_HOME}/build-tools/${AAO_ANDROID_BUILD_TOOLS}/apksigner" verify "$APK"
           ls -lh "$APK"
-          # 不上传 artifact：GitHub Free 账户制品存储仅 500MB（账户级共享），
-          # Debug APK ~136MB，push 触发时反复上传会挤占 iOS IPA 的额度。
-          # 本 job 的价值是验证同步过来的源码可编译、可签名；可安装兜底包由
-          # 手动触发的 release-apk job 产出（保留 14 天）。
+          # Debug APK 只做构建与签名校验，不上传 artifact。
 
   release-apk:
     name: Release APK (arm64-v8a)
-    if: github.event_name == 'workflow_dispatch' && inputs.build_release
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.build_release) || startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     needs: verify
     steps:
@@ -216,7 +219,20 @@ jobs:
           mkdir -p dist
           cp "$APK" dist/AAOPlayer-release.apk
 
+      - name: Publish Release APK to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes || \
+              gh release view "$GITHUB_REF_NAME" >/dev/null
+          fi
+          gh release upload "$GITHUB_REF_NAME" dist/AAOPlayer-release.apk --clobber
+
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: AAOPlayer-release-apk
           path: dist/AAOPlayer-release.apk

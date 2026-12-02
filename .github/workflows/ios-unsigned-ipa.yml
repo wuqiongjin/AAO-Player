@@ -1,17 +1,23 @@
 name: iOS Unsigned IPA
 
-# GitHub 镜像仓仅负责 macOS 无证书未签名 IPA 构建；
-# Android 构建与常规单测全部在主仓 cnb.cool (.cnb.yml) 运行。
+# GitHub 镜像仓负责 macOS 无证书未签名 IPA 构建；
+# v* tag push 时把 IPA 发布为 GitHub Release 资产，作为正式来源之一。
 
 on:
   push:
     branches:
       - main
+    tags:
+      - 'v*'
   workflow_dispatch:
 
 concurrency:
   group: ios-unsigned-ipa-${{ github.ref }}
   cancel-in-progress: true
+
+permissions:
+  contents: write
+  actions: write
 
 jobs:
   build-unsigned-ipa:
@@ -61,17 +67,17 @@ jobs:
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             DEVELOPMENT_TEAM="" \
-            CONFIGURATION_BUILD_DIR="${PWD}/build/ios" \
             build
 
       - name: Package and verify unsigned IPA
         run: |
           set -euo pipefail
-          APP_PATH="build/ios/AAOPlayer.app"
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/AAOPlayer.app"
           test -d "$APP_PATH"
           test -f "$APP_PATH/Info.plist"
           test -f "$APP_PATH/AAOPlayer"
@@ -88,7 +94,20 @@ jobs:
           ls -lh dist/AAOPlayer-unsigned.ipa
           unzip -l dist/AAOPlayer-unsigned.ipa | grep -E 'Payload/AAOPlayer\.app/(Info\.plist|AAOPlayer)$'
 
+      - name: Publish unsigned IPA to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes || \
+              gh release view "$GITHUB_REF_NAME" >/dev/null
+          fi
+          gh release upload "$GITHUB_REF_NAME" dist/AAOPlayer-unsigned.ipa --clobber
+
       - name: Upload unsigned IPA artifact
+        if: github.ref_type != 'tag'
         uses: actions/upload-artifact@v4
         with:
           name: AAOPlayer-unsigned-ipa

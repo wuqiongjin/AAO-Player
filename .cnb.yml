@@ -1,8 +1,9 @@
 # AAO Player · CNB 流水线（cnb.cool 主仓）
 #
 # 分工：
-#   - Android 构建与常规测试：本文件（CNB Linux）
+#   - Android Debug 构建与常规测试：本文件（CNB Linux）
 #   - iOS 未签名 IPA：GitHub Actions macOS（.github/workflows/ios-unsigned-ipa.yml）
+#   - 正式 Release：GitHub v* tag 发布资产；CNB 仅手动同步，不独立构建
 #
 # 首次使用顺序：
 #   1. push 后等待「开发镜像」流水线成功（把 dev-env 推到 CNB 制品库）；
@@ -52,12 +53,7 @@
         cp android/app/build/outputs/apk/debug/app-debug.apk dist/AAOPlayer-debug.apk
         ls -lh dist/AAOPlayer-debug.apk
         unzip -l dist/AAOPlayer-debug.apk | grep 'libaao_engine.so'
-    - name: 上传 Debug APK 附件
-      image: cnbcool/attachments:latest
-      settings:
-        type: UPLOAD
-        attachments:
-          - ./dist/AAOPlayer-debug.apk
+      # Debug 构建产物仅留在流水线工作区；需要安装包时从云开发环境构建。
 
 # 同步源码到 GitHub 镜像仓：push 自动 + web_trigger 手动兜底。
 # 令牌来自密钥仓库，经 imports 注入；env.yml 需 allow_slugs 放行本仓库。
@@ -69,41 +65,27 @@
     - name: 推送 main 与 tags
       script: bash scripts/sync-to-github.sh
 
-.android_release_pipeline: &android_release_pipeline
+.github_release_sync_pipeline: &github_release_sync_pipeline
   <<: *dev_env_base
-  name: Android Release APK
+  name: 同步 GitHub Release 资产到 CNB
+  imports:
+    - https://cnb.cool/AsterPicker/AAO-Editor-Keystore/-/blob/main/env.yml
   stages:
-    - name: 环境自检与 JS 依赖
-      script: bash scripts/bootstrap.sh --check --deps
-    - name: Rust 与 JS 测试校验
-      script: |
-        set -euo pipefail
-        source scripts/lib/env.sh
-        cargo test --manifest-path engine/Cargo.toml --workspace
-        npm run typecheck
-        npm test
-    - name: 编译 Rust Android JNI (Release arm64-v8a)
-      script: bash scripts/build-rust-android.sh --profile release --abis arm64-v8a
-    - name: Expo Prebuild 与构建 Release APK
-      script: |
-        set -euo pipefail
-        source scripts/lib/env.sh
-        npx expo prebuild --platform android --no-install
-        (
-          cd android
-          AAO_SKIP_RUST_BUILD=1 ./gradlew assembleRelease --init-script ../scripts/gradle-mirrors.init.gradle -PreactNativeArchitectures=arm64-v8a --no-daemon
-        )
-        mkdir -p dist
-        cp android/app/build/outputs/apk/release/app-release.apk dist/AAOPlayer-release.apk
-        ls -lh dist/AAOPlayer-release.apk
-        unzip -l dist/AAOPlayer-release.apk | grep 'lib/arm64-v8a/libaao_engine.so'
-        "${ANDROID_HOME}/build-tools/${AAO_ANDROID_BUILD_TOOLS}/apksigner" verify dist/AAOPlayer-release.apk
-    - name: 上传 Release APK 附件
+    - name: 从 GitHub Release 下载资产
+      script: bash scripts/sync-github-release-assets.sh
+    - name: 创建或更新 CNB Release
+      type: git:release
+      options:
+        tag: $RELEASE_TAG
+        latest: true
+        description: 从 GitHub Release 同步的正式产物
+    - name: 上传资产到 CNB Release
       image: cnbcool/attachments:latest
       settings:
         type: UPLOAD
+        tag: $RELEASE_TAG
         attachments:
-          - ./dist/AAOPlayer-release.apk
+          - ./dist/github-release-assets/$RELEASE_TAG/assets/*
 
 $:
   vscode:
@@ -142,12 +124,11 @@ main:
   pull_request:
     - <<: *android_debug_pipeline
 
-  web_trigger_release:
-    - <<: *android_release_pipeline
+  web_trigger_debug:
+    - <<: *android_debug_pipeline
+
+  web_trigger_sync_release:
+    - <<: *github_release_sync_pipeline
 
   web_trigger_sync_github:
     - <<: *sync_github_pipeline
-
-"v*":
-  tag_push:
-    - <<: *android_release_pipeline

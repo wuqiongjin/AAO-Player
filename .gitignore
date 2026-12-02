@@ -15,6 +15,7 @@ web-build/
 
 # Native builds & packages (CNG: android/ and ios/ are generated via `npx expo prebuild`)
 # All custom native code lives in `modules/` and `plugins/` (tracked in git).
+/build/
 /android/
 /ios/
 modules/*/android/src/main/jniLibs/
