@@ -14,7 +14,7 @@
 
 ### M0 — 垂直切片与工程地基
 - `resolved` [01-工程骨架与双端构建基线](./issues/01-工程骨架与双端构建基线.md) (`chore`) — Expo Prebuild + Rust Workspace + CNB 云原生开发环境/构建缓存 + Android APK / iOS 未签名 IPA 构建基线。
-- `open` [02-谱面解析与编译管线](./issues/02-谱面解析与编译管线.md) (`feature`, blocked by `01`) — `aao-chart`：Bestdori JSON 校验与解析、非单调滑条规范化、`BpmTimeline`、编译期预派生与双口径键音、`TimeScaleTimeline` 轻量接缝。
+- `resolved` [02-谱面解析与编译管线](./issues/02-谱面解析与编译管线.md) (`feature`, blocked by `01`) — `aao-chart`：Bestdori JSON 校验与解析、非单调滑条规范化、`BpmTimeline`、编译期预派生与双口径键音、`TimeScaleTimeline` 轻量接缝。
 - `open` [03-低延迟音频引擎与主时钟](./issues/03-低延迟音频引擎与主时钟.md) (`feature`, blocked by `01`) — `aao-audio`：Android Oboe + iOS CoreAudio 低延迟输出、BGM 解码、键音同刻归并/响度归一混音与音频主时钟。
 - `open` [04-wgpu渲染管线与原生触控视图](./issues/04-wgpu渲染管线与原生触控视图.md) (`feature`, blocked by `01, 02, 03`) — `aao-render` + Expo Native Module：`SurfaceView`/`MTKView` 120Hz `wgpu` 渲染、WGSL 滑条带体、原生多点触控直传与手机/平板自适应投影。
 
