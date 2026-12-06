@@ -47,7 +47,7 @@ flowchart TB
 
   subgraph RUST["Rust 跨端打歌核 (engine/ · 零 GC)"]
     CHART["aao-chart: 编译管线 + BpmTimeline + 解耦 TimeScaleTimeline"]
-    JUDGE["aao-judge: 判定状态机 + 轨道区域占领 + 复合滑尾方向键"]
+    JUDGE["aao-judge: 判定状态机 + 轨道区域占领 (复合滑尾方向键待票 12)"]
     AUDIO["aao-audio: Android Oboe / iOS CoreAudio 音频主时钟与混音"]
     RENDER["aao-render: wgpu 120Hz 渲染 + WGSL 带体 + 手机/平板自适应投影"]
   end
@@ -114,11 +114,14 @@ AAO-Player/
 │   └── research/
 ├── .scratch/basic-player/
 ├── app/                        # Expo Router UI 壳（全应用横屏，手机 + 平板双栏）
+├── src/                        # 应用层共享 TS 模块（布局断点、状态、业务封装等）
+├── plugins/                    # Expo Config Plugins（CNG 原生配置注入）
 ├── packages/
 │   └── community-bestdori/     # 复用自 AAO Editor 的 Bestdori 协议层
 ├── modules/
 │   └── aao-engine-bridge/      # Expo Native Module (Kotlin + Swift + C ABI)
 ├── engine/                     # Rust Workspace
+│   ├── aao-engine/             # 统一 FFI 门面（JNI + C ABI）
 │   ├── aao-chart/
 │   ├── aao-judge/
 │   ├── aao-audio/

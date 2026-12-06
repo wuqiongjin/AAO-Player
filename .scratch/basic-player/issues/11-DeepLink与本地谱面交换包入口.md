@@ -2,7 +2,7 @@
 
 - **Type**: `feature`
 - **Status**: `open`
-- **Blocked by**: `02`, `09`
+- **Blocked by**: `02`, `08`, `09`, `10`
 - **Milestone**: M3
 
 ## 目标

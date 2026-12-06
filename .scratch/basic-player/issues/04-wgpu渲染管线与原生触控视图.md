@@ -13,12 +13,16 @@
 
 1. **原生视图与生命周期桥接（`modules/aao-engine-bridge`）**：
    - Android 暴露 `SurfaceView` 句柄、iOS 暴露 `MTKView` / `CAMetalLayer` 给 `wgpu`，正确处理前后台切换、横屏左右 180° 翻转与退出销毁（零显存泄漏）。
-2. **原生多点触控直通**：
-   - Android 采集 `MotionEvent`（含 `getHistoricalX/Y/EventTime` 高刷历史点），iOS 采集 `UITouch`（含 coalesced touches），携带纳秒级硬件时间戳直传 Rust 环形队列，不经过 RN JS 线程。
+   - **Android 生命周期防崩与高刷护栏**：`surfaceDestroyed` 返回前必须**同步通知 Rust 销毁 `wgpu::Surface`**（保留 `Device/Queue` 与纹理以便回前台秒恢复，严禁在 `ANativeWindow` 释放后再 drop `Surface`）；显式向 Android `Surface`/窗口申请高刷（防国产机锁 60Hz）；`wgpu` 交换链设 `desired_maximum_frame_latency = 1`；进歌加载期预编译 Shader Pipeline（禁首帧懒编译掉帧）。
+   - **零逐帧跨桥红线**：Combo / 分数 / 生命 / 判定字全部在 Rust `wgpu` 内绘制，FFI 仅在离散生命周期事件（`Ready / Paused / Finished / Failed / Error`）回调 RN。
+2. **原生多点触控直通与线程边界**：
+   - Android 采集 `MotionEvent`（含 `getHistoricalX/Y/EventTime` 高刷历史点，统一使用 `CLOCK_MONOTONIC` 口径的 `uptimeMillis` / API 34+ `eventTimeNanos`，严禁混用 `CLOCK_BOOTTIME`），iOS 采集 `UITouch`（含 coalesced touches，`mach_absolute_time` 同源时间戳）。
+   - 采用清晰三线程模型：UI 线程通过固定容量 **SPSC 无锁环形队列**直传 `TouchEvent` 到 120Hz 打歌线程（`aao-judge` 与 `aao-render` 同驻该线程，无大锁竞争），不经过 RN JS 线程。
 3. **手机与平板自适应场地几何**：
-   - 表演背景全屏 `cover`；核心轨道与判定线以设计面（`1334×750` 基准）按高度比例居中；支持动态参数：**轨宽缩放**、**判定线纵移**、**音符大小**、**镜像**；采用 `sonolus-bandori-engine` 分段接近公式（接入 `TimeScaleTimeline`）。
+   - 表演背景全屏 `cover`；核心轨道与判定线以设计面（`1334×750` 基准）按高度比例居中；支持动态参数：**轨宽缩放**、**判定线纵移**、**音符大小**、**镜像**；采用 `sonolus-bandori-engine` 分段接近公式（从第一天即消费 `TimeScaleTimeline` 产出的 `visual_distance`）。
 4. **`wgpu` 渲染器与 WGSL 滑条带体**：
    - 移植 AAO Editor `simBandGpu.ts` 的抗锯齿积分带体着色器为 WGSL，支持 SP 曲线与倒流折返分割；实现单键/滑键/技能键/方向键/双押线/判定反馈特效/Combo 与基础 HUD 批处理绘制。
+   - **批处理与零帧内分配**：预分配复用动态顶点/实例缓冲（帧循环零堆分配、`queue.write_buffer` 批提交，整帧控制在个位数 Draw Call）；同一条半透明滑条的相邻段共享精确顶点，避免 SP 密集弯条接缝处 alpha 叠加发暗。
    - M0 先用极简程序化几何或占位纹理跑通整条链路（正式原创默认皮肤归票 07）。
 
 ## 锁测 / 验证

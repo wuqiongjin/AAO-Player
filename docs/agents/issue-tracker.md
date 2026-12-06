@@ -34,7 +34,7 @@ Issues and specs for this repo live as markdown files in `.scratch/`.
 | `research` | 只调研，产出结论与建议，不改代码 | Bestdori 自定义字段保真测试、机型音频延迟摸底 |
 
 **测试要求（对 `bug` / `feature` 强制）**：正文必须有「锁测 / 验证」段，写清：
-1. 哪条单测（Rust `cargo test` / TS `vitest`）看守该行为；
+1. 哪条单测（Rust `cargo test` / TS `jest`）看守该行为；
 2. 单测覆盖不到的（真机音频延迟、120Hz 稳帧、多点触控手感、iPad 适配），写明真机验收清单或静态断言。
 
 ## Wayfinding operations
