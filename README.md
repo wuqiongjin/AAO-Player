@@ -15,8 +15,8 @@
 - **Windows**：`powershell -ExecutionPolicy Bypass -File .\scripts\bootstrap.ps1` 自检，`-Fix` 补齐 JDK 17 / Node 24 / Rust / Android SDK；只在云端出包时只需 `adb` 做真机验收。
 - **Linux/macOS**：`bash scripts/bootstrap.sh --check`；`--fix` 安装 Rust 与 cargo-ndk，JDK 与 Android cmdline-tools 需自行安装。
 - **版本基线**：唯一来源为仓库根 `versions.env`（Node 主版本见 `.nvmrc`、Rust targets 见 `rust-toolchain.toml`）；当前为 Node 24 LTS（下限 24.3.0）/ JDK 17 / Expo SDK 58（RN 0.88）/ compileSdk 37 / build-tools 37.0.0 / NDK 27.1.12297006 / CMake 3.22.1。`scripts/bootstrap.{sh,ps1}`、`.ide/Dockerfile`（经 `scripts/build/build-dev-image.sh`）、`.cnb.yml` 与 GitHub Actions 均从这里读取，不再写死字面量。
-- **出包通道**：CNB 只保留测试、Debug 构建和云开发环境，正式 Release 不在 CNB 构建。GitHub 在 `v*` tag push 时构建 Android Release APK 与 iOS 未签名 IPA，并发布为 GitHub Release 资产；CNB `main` 分支页可通过 `.cnb/web_trigger.yml` 的按钮手动触发 Debug 构建，或输入版本号把 GitHub Release 资产同步到 CNB Release。main push 仍自动单向同步源码到 GitHub 镜像仓。同步令牌由 CNB 密钥仓库经 `imports` 注入，具体仓库路径与授权配置见 `.cnb.yml` 及密钥仓库本身，不在文档中展开。
-- **GitHub 镜像仓**：`main` push 跑 Android Debug 校验和 iOS 未签名 IPA（IPA artifact 保留 14 天）；Android Release artifact 仅在手动 `workflow_dispatch` 勾选 `build_release` 时产出（保留 14 天）。`v*` tag push 时 Android Release APK 和 iOS IPA 作为 GitHub Release 资产发布，不占 Actions artifact 500 MB 配额。
+- **出包通道**：CNB `dev` push 只跑 Rust/JS 基础测试，通过后自动把源码单向同步到 GitHub，不构建任何产品包；CNB `main` push 仍跑完整测试与 Android Debug 构建，PR 同样做完整门禁，正式 Release 不在 CNB 构建。`main` 分支页可通过 `.cnb/web_trigger.yml` 的按钮手动触发 Debug 构建，或输入版本号把 GitHub Release 资产同步到 CNB Release。同步令牌由 CNB 密钥仓库经 `imports` 注入，具体仓库路径与授权配置见 `.cnb.yml` 及密钥仓库本身，不在文档中展开。
+- **GitHub 镜像仓**：`dev` push 跑 iOS 未签名 IPA（artifact 保留 14 天），提供 iOS 侧回归反馈；Android 不在 dev 自动构建，可在 Actions 页对 `dev` 分支手动触发 `workflow_dispatch`（默认 Debug 校验，勾选 `build_release` 产出 Release artifact，均保留 14 天）。`main` push 跑 Android Debug 校验和 iOS 未签名 IPA；`v*` tag push 时 Android Release APK 和 iOS IPA 作为 GitHub Release 资产发布，不占 Actions artifact 500 MB 配额。镜像仓为公开仓库，GitHub-hosted runner 分钟数不限量。
 
 ## 文档与任务导航
 

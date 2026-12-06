@@ -1,12 +1,14 @@
 name: iOS Unsigned IPA
 
 # GitHub 镜像仓负责 macOS 无证书未签名 IPA 构建；
+# dev push（由 CNB 快检后单向同步）也跑未签名 IPA，提供 iOS 侧回归反馈；
 # v* tag push 时把 IPA 发布为 GitHub Release 资产，作为正式来源之一。
 
 on:
   push:
     branches:
       - main
+      - dev
     tags:
       - 'v*'
   workflow_dispatch:

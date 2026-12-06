@@ -1,7 +1,8 @@
 # AAO Player · CNB 流水线（cnb.cool 主仓）
 #
 # 分工：
-#   - Android Debug 构建与常规测试：本文件（CNB Linux）
+#   - dev push：仅 Rust/JS 快检 + 同步源码到 GitHub，不构建产品包
+#   - main push / PR / 手动：常规测试与 Android Debug 构建：本文件（CNB Linux）
 #   - iOS 未签名 IPA：GitHub Actions macOS（.github/workflows/ios-unsigned-ipa.yml）
 #   - 正式 Release：GitHub v* tag 发布资产；CNB 仅手动同步，不独立构建
 #
@@ -63,6 +64,30 @@
     - https://cnb.cool/AsterPicker/AAO-Editor-Keystore/-/blob/main/env.yml
   stages:
     - name: 推送 main 与 tags
+      script: bash scripts/sync/sync-to-github.sh
+
+# dev 快检：只跑基础测试，通过后同步到 GitHub 供 iOS 构建。
+# CNB 同一事件的多条 pipeline 并行且无 needs，所以同步必须是本 pipeline 的最后一个 stage。
+.dev_verify_sync_pipeline: &dev_verify_sync_pipeline
+  <<: *dev_env_base
+  name: 快检并同步到 GitHub
+  imports:
+    - https://cnb.cool/AsterPicker/AAO-Editor-Keystore/-/blob/main/env.yml
+  stages:
+    - name: 环境自检与 JS 依赖
+      script: bash scripts/bootstrap.sh --check --deps
+    - name: Rust 测试与 Clippy
+      script: |
+        set -euo pipefail
+        source scripts/lib/env.sh
+        cargo test --manifest-path engine/Cargo.toml --workspace
+        cargo clippy --manifest-path engine/Cargo.toml --workspace --all-targets -- -D warnings
+    - name: TypeScript 检查与 Jest 单测
+      script: |
+        set -euo pipefail
+        npm run typecheck
+        npm test
+    - name: 同步 dev 与 tags 到 GitHub
       script: bash scripts/sync/sync-to-github.sh
 
 .github_release_sync_pipeline: &github_release_sync_pipeline
@@ -132,3 +157,7 @@ main:
 
   web_trigger_sync_github:
     - <<: *sync_github_pipeline
+
+dev:
+  push:
+    - <<: *dev_verify_sync_pipeline
