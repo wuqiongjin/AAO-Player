@@ -7,6 +7,7 @@ use core::ffi::{CStr, c_char};
 
 #[cfg(target_os = "android")]
 mod android;
+pub mod audio_ffi;
 
 const ENGINE_VERSION_CSTR: &CStr = match CStr::from_bytes_with_nul(
     concat!("aao-engine ", env!("CARGO_PKG_VERSION"), "\0").as_bytes(),
@@ -38,4 +39,28 @@ pub fn active_crates() -> [&'static str; 4] {
 #[unsafe(no_mangle)]
 pub extern "C" fn aao_engine_version() -> *const c_char {
     ENGINE_VERSION_CSTR.as_ptr()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn audio_ffi_smoke_roundtrip_produces_valid_status_json() {
+        assert_eq!(audio_ffi::aao_audio_start(), 0);
+        assert_eq!(audio_ffi::aao_audio_trigger_key_sound(0, 1.0), 0);
+        assert_eq!(audio_ffi::aao_audio_trigger_key_sound(99, 1.0), -1);
+        assert_eq!(audio_ffi::aao_audio_set_metronome(true, 120.0, 4), 0);
+        assert_eq!(audio_ffi::aao_audio_set_user_offset_ms(35.0), 0);
+
+        let ptr = audio_ffi::aao_audio_status_json();
+        assert!(!ptr.is_null());
+        // SAFETY: `ptr` was just returned by `aao_audio_status_json`.
+        let json = unsafe { CStr::from_ptr(ptr) }.to_str().unwrap().to_owned();
+        unsafe { audio_ffi::aao_string_free(ptr) };
+
+        assert!(json.contains("\"running\":true"));
+        assert!(json.contains("\"userOffsetMs\":35.00"));
+        assert_eq!(audio_ffi::aao_audio_stop(), 0);
+    }
 }

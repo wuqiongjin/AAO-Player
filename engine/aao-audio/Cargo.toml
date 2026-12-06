@@ -6,3 +6,11 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+rtrb = "0.4"
+symphonia = { version = "0.5", default-features = false, features = ["mp3", "ogg", "vorbis", "wav", "pcm", "adpcm", "opt-simd"] }
+
+[target.'cfg(any(target_os = "android", target_os = "linux"))'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "android")'.dependencies]
+oboe = "0.6"
