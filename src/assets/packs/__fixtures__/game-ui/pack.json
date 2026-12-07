@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "category": "game-ui",
+  "id": "fixture-game-ui",
+  "label": "Fixture Game UI",
+  "files": [
+    "game-ui/judgeskin/skin00/judge.png",
+    "game-ui/result/rank-letter-ss.png",
+    "game-ui/hud/score-bar.png",
+    "sim/sprites/jp/combo.png",
+    "sim/sprites/jp/digits.png",
+    "sim/sprites/jp/particles.png"
+  ],
+  "judge": {
+    "atlas": "game-ui/judgeskin/skin00/judge.png",
+    "width": 512,
+    "height": 256,
+    "regions": {
+      "perfect": { "x": 9, "y": 185, "w": 270, "h": 63 },
+      "great": { "x": 2, "y": 106, "w": 221, "h": 68 },
+      "good": { "x": 229, "y": 106, "w": 216, "h": 68 },
+      "bad": { "x": 169, "y": 34, "w": 146, "h": 69 },
+      "miss": { "x": 1, "y": 34, "w": 163, "h": 69 },
+      "slow": { "x": 318, "y": 41, "w": 143, "h": 30 },
+      "fast": { "x": 318, "y": 73, "w": 143, "h": 30 },
+      "auto": { "x": 297, "y": 185, "w": 188, "h": 63 }
+    }
+  },
+  "rankLetters": {
+    "supported": ["ss"],
+    "files": {
+      "ss": "game-ui/result/rank-letter-ss.png"
+    }
+  }
+}

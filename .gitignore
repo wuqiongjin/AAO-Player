@@ -41,3 +41,5 @@ Thumbs.db
 # 一次性诊断与本地拉取的外部版权资源包（严禁入库）
 .scratch/diagnostics/
 .local-resource-packs/
+# 开发期上游素材快照与物化资源包（票 13；仅本地构建/验收使用）
+.local-assets/

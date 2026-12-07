@@ -42,5 +42,10 @@ class AaoEngineBridgeModule : Module() {
     Function("audioGetStatusJson") {
       AaoEngineNative.nativeAudioGetStatusJson()
     }
+
+    AsyncFunction("ensureBundledPacks") {
+      val context = appContext.reactContext?.applicationContext ?: return@AsyncFunction ""
+      AaoBundledPacks.ensure(context)
+    }
   }
 }

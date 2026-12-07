@@ -75,6 +75,10 @@ public class AaoEngineBridgeModule: Module {
       defer { aao_string_free(raw) }
       return String(cString: raw)
     }
+
+    AsyncFunction("ensureBundledPacks") { () -> String in
+      AaoBundledPacks.ensure()
+    }
   }
 
   private func configureAudioSession() {

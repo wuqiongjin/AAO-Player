@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "category": "note-skin",
+  "id": "fixture-note",
+  "label": "Fixture Note Skin",
+  "skinName": ["フィクスチャ", "Fixture", "Fixture", "Fixture", "Fixture"],
+  "atlas": { "file": "RhythmGameSprites.png", "width": 128, "height": 64 },
+  "sprites": {
+    "tap": [
+      { "x": 0, "y": 0, "w": 16, "h": 16 },
+      { "x": 16, "y": 0, "w": 16, "h": 16 },
+      { "x": 32, "y": 0, "w": 16, "h": 16 },
+      { "x": 48, "y": 0, "w": 16, "h": 16 },
+      { "x": 64, "y": 0, "w": 16, "h": 16 },
+      { "x": 80, "y": 0, "w": 16, "h": 16 },
+      { "x": 96, "y": 0, "w": 16, "h": 16 }
+    ],
+    "tapVirtual": [null, null, null, null, null, null, null],
+    "flick": [
+      { "x": 0, "y": 16, "w": 16, "h": 16 },
+      { "x": 16, "y": 16, "w": 16, "h": 16 },
+      { "x": 32, "y": 16, "w": 16, "h": 16 },
+      { "x": 48, "y": 16, "w": 16, "h": 16 },
+      { "x": 64, "y": 16, "w": 16, "h": 16 },
+      { "x": 80, "y": 16, "w": 16, "h": 16 },
+      { "x": 96, "y": 16, "w": 16, "h": 16 }
+    ],
+    "skill": [
+      { "x": 0, "y": 32, "w": 16, "h": 16 },
+      { "x": 16, "y": 32, "w": 16, "h": 16 },
+      { "x": 32, "y": 32, "w": 16, "h": 16 },
+      { "x": 48, "y": 32, "w": 16, "h": 16 },
+      { "x": 64, "y": 32, "w": 16, "h": 16 },
+      { "x": 80, "y": 32, "w": 16, "h": 16 },
+      { "x": 96, "y": 32, "w": 16, "h": 16 }
+    ],
+    "long": [
+      { "x": 0, "y": 48, "w": 16, "h": 16 },
+      { "x": 16, "y": 48, "w": 16, "h": 16 },
+      { "x": 32, "y": 48, "w": 16, "h": 16 },
+      { "x": 48, "y": 48, "w": 16, "h": 16 },
+      { "x": 64, "y": 48, "w": 16, "h": 16 },
+      { "x": 80, "y": 48, "w": 16, "h": 16 },
+      { "x": 96, "y": 48, "w": 16, "h": 16 }
+    ],
+    "flickTop": { "x": 112, "y": 0, "w": 16, "h": 16 },
+    "slideAmong": { "x": 112, "y": 16, "w": 16, "h": 16 }
+  },
+  "ink": {
+    "note_flick_top": { "left": 1, "top": 1, "right": 1, "bottom": 1 }
+  },
+  "band": { "file": "longNoteLine.png", "width": 32, "height": 8 },
+  "bandSp": null,
+  "simultaneous": { "file": "simultaneous_line.png", "width": 32, "height": 2 },
+  "pairedDir": "fixture-directional"
+}

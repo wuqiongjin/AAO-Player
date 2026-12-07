@@ -53,6 +53,43 @@ tasks.register("ensureAaoRustLibs") {
 
 preBuild.dependsOn(tasks.named("ensureAaoRustLibs"))
 
+// AAO 内置资源包（票 13）：构建期从 `.local-assets/packs/bundled/aao-packs`
+// 复制到库 assets 根，首次启动由 AaoBundledPacks 递归复制到私有目录。
+// Debug 自动嵌入（若素材已物化）；Release 仅在 AAO_EMBED_ASSETS=1 时嵌入。
+def bundledPacksDir = new File(repoRootDir, ".local-assets/packs/bundled/aao-packs")
+def bundledAssetsDir = file("${buildDir}/generated/aaoBundledAssets")
+def debugBuildRequested = gradle.startParameter.taskNames.any { it.toLowerCase().contains("debug") }
+def forceEmbedBundledPacks = (System.getenv("AAO_EMBED_ASSETS") ?: "0") == "1"
+def embedBundledPacks = forceEmbedBundledPacks || (debugBuildRequested && bundledPacksDir.exists())
+
+android {
+  sourceSets {
+    main {
+      assets.srcDir(bundledAssetsDir)
+    }
+  }
+}
+
+tasks.register("copyAaoBundledPacks", Sync) {
+  doFirst {
+    if (forceEmbedBundledPacks && !bundledPacksDir.exists()) {
+      throw new GradleException(
+        "AAO_EMBED_ASSETS 已开启，但 ${bundledPacksDir} 不存在。先运行 node scripts/assets-sync.mjs 与 node scripts/dev/materialize-packs.mjs。"
+      )
+    }
+  }
+  if (embedBundledPacks && bundledPacksDir.exists()) {
+    from(bundledPacksDir) {
+      into "aao-packs"
+    }
+  } else {
+    from(project.files())
+  }
+  into bundledAssetsDir
+}
+
+preBuild.dependsOn(tasks.named("copyAaoBundledPacks"))
+
 dependencies {
   implementation 'com.facebook.react:react-android'
 }

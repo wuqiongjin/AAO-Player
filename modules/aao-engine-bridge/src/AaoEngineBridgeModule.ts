@@ -10,6 +10,7 @@ export interface AaoEngineBridgeNativeModule {
   audioSetKeySoundEnabled(enabled: boolean): void;
   audioSetUserOffsetMs(offsetMs: number): void;
   audioGetStatusJson(): string;
+  ensureBundledPacks(): Promise<string>;
 }
 
 const AaoEngineBridge = requireNativeModule<AaoEngineBridgeNativeModule>('AaoEngineBridge');

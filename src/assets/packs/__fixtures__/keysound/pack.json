@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "category": "keysound",
+  "id": "fixture-keysound",
+  "label": "Fixture Key Sound",
+  "samples": {
+    "tap": "perfect.mp3",
+    "slide": "perfect.mp3",
+    "flick": "flick.mp3",
+    "skill": "shared/SE_RHYTHM_TAP_SKILL.mp3",
+    "directional": {
+      "1": "shared/directional_fl.mp3",
+      "2": "shared/directional_fl_2.mp3",
+      "3": "shared/directional_fl_3.mp3"
+    },
+    "miss": "miss.mp3",
+    "slideHoldLoop": "slide_hold_loop.mp3"
+  }
+}

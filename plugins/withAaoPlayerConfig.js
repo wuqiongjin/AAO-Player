@@ -1,4 +1,4 @@
-const { withAndroidManifest, withAppBuildGradle } = require('expo/config-plugins');
+const { withAndroidManifest, withAppBuildGradle, withXcodeProject } = require('expo/config-plugins');
 
 /**
  * AAO Player Expo Config Plugin:
@@ -61,8 +61,55 @@ function withReleaseSigning(config) {
   });
 }
 
+function withBundledPackBuildPhase(config) {
+  return withXcodeProject(config, (mod) => {
+    const project = mod.modResults;
+    const phaseName = 'AAO Bundled Packs';
+    const phases = project.hash.project.objects.PBXShellScriptBuildPhase ?? {};
+    const exists = Object.keys(phases).some((key) => {
+      if (key.endsWith('_comment')) {
+        return false;
+      }
+      const phase = phases[key];
+      return phase && (phase.name === `"${phaseName}"` || phase.name === phaseName);
+    });
+    if (exists) {
+      return mod;
+    }
+
+    // 构建期把 `.local-assets/packs/bundled/aao-packs` 复制进 app 资源根；
+    // 素材更新不需要重新 prebuild，只要重新构建即可。
+    const shellScript = [
+      'set -e',
+      'ROOT_DIR="${SRCROOT}/.."',
+      'SRC_DIR="${ROOT_DIR}/.local-assets/packs/bundled/aao-packs"',
+      'DEST_DIR="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/aao-packs"',
+      'if [ "${AAO_EMBED_ASSETS:-0}" = "1" ] || { [ "${CONFIGURATION:-}" = "Debug" ] && [ -d "${SRC_DIR}" ]; }; then',
+      '  if [ -d "${SRC_DIR}" ]; then',
+      '    rm -rf "${DEST_DIR}"',
+      '    mkdir -p "$(dirname "${DEST_DIR}")"',
+      '    cp -R "${SRC_DIR}" "${DEST_DIR}"',
+      '  else',
+      '    echo "error: AAO_EMBED_ASSETS 已开启，但 ${SRC_DIR} 不存在；先运行 assets-sync 与 materialize-packs" >&2',
+      '    exit 1',
+      '  fi',
+      'else',
+      '  rm -rf "${DEST_DIR}"',
+      'fi',
+    ].join('\n');
+
+    project.addBuildPhase([], 'PBXShellScriptBuildPhase', phaseName, null, {
+      shellPath: '/bin/sh',
+      shellScript,
+      alwaysOutOfDate: true,
+    });
+    return mod;
+  });
+}
+
 module.exports = function withAaoPlayerConfig(config) {
   config = withSensorLandscape(config);
   config = withReleaseSigning(config);
+  config = withBundledPackBuildPhase(config);
   return config;
 };

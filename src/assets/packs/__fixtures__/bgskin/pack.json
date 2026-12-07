@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "category": "bgskin",
+  "id": "fixture-background",
+  "label": "Fixture Background",
+  "background": "liveBG_normal.png"
+}

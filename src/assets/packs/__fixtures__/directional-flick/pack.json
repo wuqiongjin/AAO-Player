@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "category": "directional-flick",
+  "id": "fixture-directional",
+  "label": "Fixture Directional Flick",
+  "skinName": ["フィクスチャ", "Fixture", "Fixture", "Fixture", "Fixture"],
+  "atlas": { "file": "DirectionalFlickSprites.png", "width": 128, "height": 64 },
+  "sprites": {
+    "dirL": [
+      { "x": 0, "y": 0, "w": 16, "h": 16 },
+      { "x": 16, "y": 0, "w": 16, "h": 16 },
+      { "x": 32, "y": 0, "w": 16, "h": 16 },
+      { "x": 48, "y": 0, "w": 16, "h": 16 },
+      { "x": 64, "y": 0, "w": 16, "h": 16 },
+      { "x": 80, "y": 0, "w": 16, "h": 16 },
+      { "x": 96, "y": 0, "w": 16, "h": 16 }
+    ],
+    "dirR": [
+      { "x": 0, "y": 16, "w": 16, "h": 16 },
+      { "x": 16, "y": 16, "w": 16, "h": 16 },
+      { "x": 32, "y": 16, "w": 16, "h": 16 },
+      { "x": 48, "y": 16, "w": 16, "h": 16 },
+      { "x": 64, "y": 16, "w": 16, "h": 16 },
+      { "x": 80, "y": 16, "w": 16, "h": 16 },
+      { "x": 96, "y": 16, "w": 16, "h": 16 }
+    ],
+    "flickTopL": { "x": 112, "y": 0, "w": 16, "h": 16 },
+    "flickTopR": { "x": 112, "y": 16, "w": 16, "h": 16 }
+  },
+  "ink": {
+    "note_flick_top_l": { "left": 1, "top": 1, "right": 1, "bottom": 1 },
+    "note_flick_top_r": { "left": 1, "top": 1, "right": 1, "bottom": 1 }
+  },
+  "inkL": { "inkLeft": 2, "inkRight": 2 },
+  "inkR": { "inkLeft": 2, "inkRight": 2 }
+}

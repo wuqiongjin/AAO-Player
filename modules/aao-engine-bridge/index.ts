@@ -68,3 +68,11 @@ export function setUserOffsetMs(offsetMs: number): void {
 export function getAudioStatus(): AudioStatus {
   return JSON.parse(AaoEngineBridge.audioGetStatusJson()) as AudioStatus;
 }
+
+/**
+ * 把构建期嵌入的 `aao-packs/` 复制到应用私有目录，返回 `packs/bundled` 绝对路径。
+ * 未嵌入素材（release 且未开 AAO_EMBED_ASSETS）时返回空串。
+ */
+export function ensureBundledPacks(): Promise<string> {
+  return AaoEngineBridge.ensureBundledPacks();
+}

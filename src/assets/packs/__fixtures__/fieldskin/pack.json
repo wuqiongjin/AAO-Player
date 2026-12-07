@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "category": "fieldskin",
+  "id": "fixture-field",
+  "label": "Fixture Field Skin",
+  "field": "bg_line_rhythm.png",
+  "playLine": "game_play_line.png"
+}
