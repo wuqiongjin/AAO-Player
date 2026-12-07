@@ -15,9 +15,13 @@ describe('native bridge static contract', () => {
     expect(native).toContain('external fun nativeGetVersion(): String');
     expect(native).toContain('external fun nativeAudioStart(): Int');
     expect(native).toContain('external fun nativeAudioTriggerKeySound(id: Int, gain: Float): Int');
+    expect(native).toContain('external fun nativeAudioLoadKeySound(id: Int, path: String): Int');
+    expect(native).toContain('external fun nativeAudioLoadBgm(path: String): Double');
     expect(native).toContain('external fun nativeAudioGetStatusJson(): String');
     expect(module).toContain('AaoEngineNative.nativeGetVersion()');
     expect(module).toContain('AaoEngineNative.nativeAudioStart()');
+    expect(module).toContain('AsyncFunction("audioLoadKeySound")');
+    expect(module).toContain('AsyncFunction("audioLoadBgm")');
     expect(module).toContain('AaoEngineNative.nativeAudioGetStatusJson()');
   });
 
@@ -28,10 +32,14 @@ describe('native bridge static contract', () => {
     expect(android).toContain('Java_com_aao_player_engine_AaoEngineNative_nativeGetVersion');
     expect(android).toContain('Java_com_aao_player_engine_AaoEngineNative_nativeAudioStart');
     expect(android).toContain('Java_com_aao_player_engine_AaoEngineNative_nativeAudioTriggerKeySound');
+    expect(android).toContain('Java_com_aao_player_engine_AaoEngineNative_nativeAudioLoadKeySound');
+    expect(android).toContain('Java_com_aao_player_engine_AaoEngineNative_nativeAudioLoadBgm');
     expect(android).toContain('Java_com_aao_player_engine_AaoEngineNative_nativeAudioGetStatusJson');
     expect(header).toContain('aao_engine_version');
     expect(header).toContain('aao_audio_start');
     expect(header).toContain('aao_audio_trigger_key_sound');
+    expect(header).toContain('aao_audio_load_key_sound');
+    expect(header).toContain('aao_audio_load_bgm');
     expect(header).toContain('aao_audio_status_json');
     expect(header).toContain('aao_audio_ios_interruption');
     expect(header).toContain('aao_audio_ios_route_change');
@@ -43,6 +51,10 @@ describe('native bridge static contract', () => {
 
     expect(swift).toContain('aao_engine_version()');
     expect(swift).toContain('aao_audio_start()');
+    expect(swift).toContain('AsyncFunction("audioLoadKeySound")');
+    expect(swift).toContain('aao_audio_load_key_sound');
+    expect(swift).toContain('AsyncFunction("audioLoadBgm")');
+    expect(swift).toContain('aao_audio_load_bgm');
     expect(swift).toContain('aao_audio_ios_interruption');
     expect(swift).toContain('aao_audio_ios_route_change');
     expect(swift).toContain('AVAudioSession');

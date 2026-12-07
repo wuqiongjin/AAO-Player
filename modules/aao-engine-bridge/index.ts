@@ -11,6 +11,8 @@ export const AudioKeySoundId = {
   Directional2: 5,
   Directional3: 6,
   Miss: 7,
+  Great: 8,
+  Good: 9,
 } as const;
 
 export type AudioKeySoundIdValue = (typeof AudioKeySoundId)[keyof typeof AudioKeySoundId];
@@ -63,6 +65,53 @@ export function setKeySoundEnabled(enabled: boolean): void {
 
 export function setUserOffsetMs(offsetMs: number): void {
   AaoEngineBridge.audioSetUserOffsetMs(offsetMs);
+}
+
+/**
+ * Loads one real key-sound sample from a local filesystem path (decoded/resampled natively).
+ * Pass an empty string to clear the slot (silent). Never passes audio bytes over the bridge.
+ */
+export function loadKeySound(id: AudioKeySoundIdValue, path: string): Promise<boolean> {
+  return AaoEngineBridge.audioLoadKeySound(id, path);
+}
+
+/** Loads the optional slide-hold loop sample; empty string keeps the channel silent. */
+export function loadSlideHoldLoop(path: string): Promise<boolean> {
+  return AaoEngineBridge.audioLoadSlideHoldLoop(path);
+}
+
+/** Loads a BGM file from a local path and returns its duration in seconds (negative on error). */
+export function loadBgm(path: string): Promise<number> {
+  return AaoEngineBridge.audioLoadBgm(path);
+}
+
+export function playBgm(): void {
+  AaoEngineBridge.audioPlay();
+}
+
+export function pauseBgm(): void {
+  AaoEngineBridge.audioPause();
+}
+
+/** Seeks the master clock/BGM; `bgmGateSec > 0` keeps BGM silent until that song time. */
+export function seekBgm(songTimeSec: number, bgmGateSec = 0): void {
+  AaoEngineBridge.audioSeek(songTimeSec, bgmGateSec);
+}
+
+export function setPlaybackRate(rate: number): void {
+  AaoEngineBridge.audioSetRate(rate);
+}
+
+export function setBgmVolume(volume: number): void {
+  AaoEngineBridge.audioSetBgmVolume(volume);
+}
+
+export function setSeVolume(volume: number): void {
+  AaoEngineBridge.audioSetSeVolume(volume);
+}
+
+export function unloadBgm(): void {
+  AaoEngineBridge.audioUnloadBgm();
 }
 
 export function getAudioStatus(): AudioStatus {

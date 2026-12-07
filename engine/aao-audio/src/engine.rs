@@ -69,6 +69,10 @@ impl AudioEngine {
                 let info = backend.info();
                 self.backend = Some(backend);
                 self.drain_reclaimed_buffers();
+                // Synthetic key sounds are a host/stub-only fallback. Mobile builds must load the
+                // real keysound pack via `aao_audio_load_key_sound` instead (ticket 03 scope 5).
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                self.load_default_synth_key_sounds();
                 Ok(info)
             }
             Err((err, returned_mixer)) => {
@@ -173,6 +177,17 @@ impl AudioEngine {
         let buffer = decode_audio_file(path, target_sr)?;
         self.send_cmd(AudioCommand::SwapSlideHoldLoop(Some(buffer)));
         Ok(())
+    }
+
+    /// Clears a key-sound slot so future triggers stay silent (used when a pack does not
+    /// provide an optional sample such as `miss`).
+    pub fn clear_key_sound(&mut self, id: KeySoundId) {
+        self.send_cmd(AudioCommand::SwapKeySound { id, buffer: None });
+    }
+
+    /// Clears the dedicated slide-hold loop sample so the channel stays silent.
+    pub fn clear_slide_hold_loop(&mut self) {
+        self.send_cmd(AudioCommand::SwapSlideHoldLoop(None));
     }
 
     pub fn load_default_synth_key_sounds(&mut self) {

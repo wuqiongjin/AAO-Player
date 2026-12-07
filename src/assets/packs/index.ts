@@ -55,4 +55,4 @@ export {
   type PackValidationIssue,
   type PackValidationResult,
 } from './validate';
-export { expoPackFileSystem } from './expoFileSystem';
+export { expoPackFileSystem, toFileSystemUri } from './expoFileSystem';

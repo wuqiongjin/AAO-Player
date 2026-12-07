@@ -9,6 +9,16 @@ export interface AaoEngineBridgeNativeModule {
   audioSetMetronome(enabled: boolean, bpm: number, beatsPerBar: number): void;
   audioSetKeySoundEnabled(enabled: boolean): void;
   audioSetUserOffsetMs(offsetMs: number): void;
+  audioLoadKeySound(id: number, path: string): Promise<boolean>;
+  audioLoadSlideHoldLoop(path: string): Promise<boolean>;
+  audioLoadBgm(path: string): Promise<number>;
+  audioPlay(): void;
+  audioPause(): void;
+  audioSeek(songTimeSec: number, bgmGateSec: number): void;
+  audioSetRate(rate: number): void;
+  audioSetBgmVolume(volume: number): void;
+  audioSetSeVolume(volume: number): void;
+  audioUnloadBgm(): void;
   audioGetStatusJson(): string;
   ensureBundledPacks(): Promise<string>;
 }

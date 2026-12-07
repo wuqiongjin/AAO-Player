@@ -578,7 +578,7 @@ function validateKeySound(
       samples.directional = directional;
     }
   }
-  for (const key of ['miss', 'slideHoldLoop'] as const) {
+  for (const key of ['miss', 'great', 'good', 'slideHoldLoop'] as const) {
     if (samplesRaw[key] === undefined) {
       continue;
     }

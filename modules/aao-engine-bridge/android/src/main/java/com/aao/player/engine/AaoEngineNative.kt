@@ -30,5 +30,35 @@ internal object AaoEngineNative {
   external fun nativeAudioSetUserOffsetMs(offsetMs: Double): Int
 
   @JvmStatic
+  external fun nativeAudioLoadKeySound(id: Int, path: String): Int
+
+  @JvmStatic
+  external fun nativeAudioLoadSlideHoldLoop(path: String): Int
+
+  @JvmStatic
+  external fun nativeAudioLoadBgm(path: String): Double
+
+  @JvmStatic
+  external fun nativeAudioPlay(): Int
+
+  @JvmStatic
+  external fun nativeAudioPause(): Int
+
+  @JvmStatic
+  external fun nativeAudioSeek(songTimeSec: Double, bgmGateSec: Double): Int
+
+  @JvmStatic
+  external fun nativeAudioSetRate(rate: Double): Int
+
+  @JvmStatic
+  external fun nativeAudioSetBgmVolume(volume: Float): Int
+
+  @JvmStatic
+  external fun nativeAudioSetSeVolume(volume: Float): Int
+
+  @JvmStatic
+  external fun nativeAudioUnloadBgm(): Int
+
+  @JvmStatic
   external fun nativeAudioGetStatusJson(): String
 }

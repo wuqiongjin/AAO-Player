@@ -39,6 +39,48 @@ class AaoEngineBridgeModule : Module() {
       AaoEngineNative.nativeAudioSetUserOffsetMs(offsetMs)
     }
 
+    // Real key-sound/BGM loading runs on the module's background queue (AsyncFunction),
+    // decoding straight from local filesystem paths; audio bytes never cross the JS bridge.
+    AsyncFunction("audioLoadKeySound") { id: Int, path: String ->
+      AaoEngineNative.nativeAudioLoadKeySound(id, path) == 0
+    }
+
+    AsyncFunction("audioLoadSlideHoldLoop") { path: String ->
+      AaoEngineNative.nativeAudioLoadSlideHoldLoop(path) == 0
+    }
+
+    AsyncFunction("audioLoadBgm") { path: String ->
+      AaoEngineNative.nativeAudioLoadBgm(path)
+    }
+
+    Function("audioPlay") {
+      AaoEngineNative.nativeAudioPlay()
+    }
+
+    Function("audioPause") {
+      AaoEngineNative.nativeAudioPause()
+    }
+
+    Function("audioSeek") { songTimeSec: Double, bgmGateSec: Double ->
+      AaoEngineNative.nativeAudioSeek(songTimeSec, bgmGateSec)
+    }
+
+    Function("audioSetRate") { rate: Double ->
+      AaoEngineNative.nativeAudioSetRate(rate)
+    }
+
+    Function("audioSetBgmVolume") { volume: Double ->
+      AaoEngineNative.nativeAudioSetBgmVolume(volume.toFloat())
+    }
+
+    Function("audioSetSeVolume") { volume: Double ->
+      AaoEngineNative.nativeAudioSetSeVolume(volume.toFloat())
+    }
+
+    Function("audioUnloadBgm") {
+      AaoEngineNative.nativeAudioUnloadBgm()
+    }
+
     Function("audioGetStatusJson") {
       AaoEngineNative.nativeAudioGetStatusJson()
     }

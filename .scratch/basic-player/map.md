@@ -19,7 +19,7 @@
 ### M0 — 垂直切片与工程地基
 - `resolved` [01-工程骨架与双端构建基线](./issues/01-工程骨架与双端构建基线.md) (`chore`) — Expo Prebuild + Rust Workspace + CNB 云原生开发环境/构建缓存 + Android APK / iOS 未签名 IPA 构建基线。
 - `resolved` [02-谱面解析与编译管线](./issues/02-谱面解析与编译管线.md) (`feature`, blocked by `01`) — `aao-chart`：Bestdori JSON 校验与解析、非单调滑条规范化、`BpmTimeline`、编译期预派生与双口径键音、`TimeScaleTimeline` 轻量接缝。
-- `open` [03-低延迟音频引擎与主时钟](./issues/03-低延迟音频引擎与主时钟.md) (`feature`, blocked by `01`, `13`) — `aao-audio`：Android Oboe + iOS CoreAudio 低延迟输出、BGM 解码、键音同刻归并/响度归一混音与音频主时钟；**2026-12-07 重开**：补真实键音包加载链路，并以真实键音 + 真实 BGM 复验。
+- `open` [03-低延迟音频引擎与主时钟](./issues/03-低延迟音频引擎与主时钟.md) (`feature`, blocked by `01`, `13`) — `aao-audio`：Android Oboe + iOS CoreAudio 低延迟输出、BGM 解码、键音同刻归并/响度归一混音与音频主时钟；**2026-12-07 重开**：补真实键音包加载链路，并以真实键音 + 真实 BGM 复验（实现与自动化验证完成，待真机复验）。
 - `resolved` [13-资源包格式与内置资源来源](./issues/13-资源包格式与内置资源来源.md) (`feature`, blocked by `01`) — `pack.json` v1 规范、dev 期物化脚本产物、`bundled` 只读来源、缺件逐项兜底；产物即票 08 协议的第一个资源包。
 - `open` [04-wgpu渲染管线与原生触控视图](./issues/04-wgpu渲染管线与原生触控视图.md) (`feature`, blocked by `01, 02, 03, 13`) — `aao-render` + Expo Native Module：`SurfaceView`/`MTKView` 120Hz `wgpu` 渲染、WGSL 滑条带体、原生多点触控直传与手机/平板自适应投影；**首日消费真实皮肤图集与判定位图**。
 

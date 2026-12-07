@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import module from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import zlib from 'node:zlib';
 
 let validatePackManifest;
 
@@ -410,8 +411,31 @@ async function keysoundPacks(keySoundModule) {
     if (set.samples.miss?.src) {
       samples.miss = copySampleAndGetPath(set.samples.miss.src);
     }
-    if (set.samples.slideHoldLoop?.src) {
-      samples.slideHoldLoop = copySampleAndGetPath(set.samples.slideHoldLoop.src);
+    // 上游注册表暂未声明 great / good / slideHoldLoop；官方 tapseskin 里有对应文件时直接补齐。
+    for (const [key, fileName] of [
+      ['great', 'great.mp3'],
+      ['good', 'good.mp3'],
+    ]) {
+      const sourceAbs = path.join(KEYSOUND_ROOT, entry.id, fileName);
+      if (fs.existsSync(sourceAbs)) {
+        samples[key] = copySampleAndGetPath(sourceAbs);
+      }
+    }
+
+    const holdSource = path.join(KEYSOUND_ROOT, entry.id, 'SE_RHYTHM_TAP_LONG.mp3');
+    if (fs.existsSync(holdSource)) {
+      // 官方 skin02/03 的 TAP_LONG 是数字静音（整段 0 样本）；这些皮肤回退到 skin00，
+      // 避免按住长条时无声。静音 MP3 的 deflate 压缩率远低于正常音频。
+      const raw = fs.readFileSync(holdSource);
+      const compressed = zlib.deflateSync(raw, { level: 6 }).length;
+      const silent = raw.length === 0 || compressed / raw.length < 0.5;
+      const fallbackSource = path.join(KEYSOUND_ROOT, 'skin00', 'SE_RHYTHM_TAP_LONG.mp3');
+      if (silent && entry.id !== 'skin00' && fs.existsSync(fallbackSource)) {
+        copyIntoPack(packRoot, fallbackSource, 'shared/hold_loop.mp3');
+        samples.slideHoldLoop = 'shared/hold_loop.mp3';
+      } else {
+        samples.slideHoldLoop = copySampleAndGetPath(holdSource);
+      }
     }
 
     const manifest = {
@@ -454,6 +478,8 @@ function manifestFiles(manifest) {
         manifest.samples.directional[2],
         manifest.samples.directional[3],
         ...(manifest.samples.miss ? [manifest.samples.miss] : []),
+        ...(manifest.samples.great ? [manifest.samples.great] : []),
+        ...(manifest.samples.good ? [manifest.samples.good] : []),
         ...(manifest.samples.slideHoldLoop ? [manifest.samples.slideHoldLoop] : []),
       ];
   }

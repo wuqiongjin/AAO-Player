@@ -59,8 +59,12 @@ preBuild.dependsOn(tasks.named("ensureAaoRustLibs"))
 def bundledPacksDir = new File(repoRootDir, ".local-assets/packs/bundled/aao-packs")
 def bundledAssetsDir = file("${buildDir}/generated/aaoBundledAssets")
 def debugBuildRequested = gradle.startParameter.taskNames.any { it.toLowerCase().contains("debug") }
+def releaseBuildRequested = gradle.startParameter.taskNames.any { it.toLowerCase().contains("release") }
 def forceEmbedBundledPacks = (System.getenv("AAO_EMBED_ASSETS") ?: "0") == "1"
 def embedBundledPacks = forceEmbedBundledPacks || (debugBuildRequested && bundledPacksDir.exists())
+// 开发期真机验收测试媒体（Bestdori BGM，票 03）只进 Debug，即使 AAO_EMBED_ASSETS=1 也不进 Release。
+def bundledTestMediaDir = new File(repoRootDir, ".local-assets/test-media")
+def embedTestMedia = !releaseBuildRequested && debugBuildRequested && bundledTestMediaDir.exists()
 
 android {
   sourceSets {
@@ -85,7 +89,22 @@ tasks.register("copyAaoBundledPacks", Sync) {
   } else {
     from(project.files())
   }
+  if (embedTestMedia) {
+    from(bundledTestMediaDir) {
+      into "aao-packs/test-media"
+    }
+  }
   into bundledAssetsDir
+  doLast {
+    if (embedTestMedia) {
+      def versionFile = new File(bundledAssetsDir, "aao-packs/_bundle-version.txt")
+      if (versionFile.exists()) {
+        def testBytes = fileTree(bundledTestMediaDir).files.inject(0L) { total, f -> total + f.length() }
+        // 把测试媒体尺寸并入版本号，素材更新后设备会重新复制。
+        versionFile.append("+test-media-${testBytes}")
+      }
+    }
+  }
 }
 
 preBuild.dependsOn(tasks.named("copyAaoBundledPacks"))

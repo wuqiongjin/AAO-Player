@@ -23,6 +23,34 @@ int32_t aao_audio_set_key_sound_enabled(bool enabled);
 int32_t aao_audio_set_user_offset_ms(double offset_ms);
 
 /**
+ * Loads one real key-sound sample from a local filesystem path (never Base64).
+ * `path == NULL` or `""` clears the slot so future triggers stay silent.
+ * Returns 0 on success, -1 on decode failure, -2 for an invalid slot id.
+ */
+int32_t aao_audio_load_key_sound(uint8_t id, const char *path);
+
+/** Loads the optional slide-hold loop sample; NULL / "" keeps the channel silent. */
+int32_t aao_audio_load_slide_hold_loop(const char *path);
+
+/**
+ * Loads a real BGM file from a local filesystem path and returns its duration in seconds,
+ * or a negative value on failure. Never pass audio bytes through the JS bridge.
+ */
+double aao_audio_load_bgm(const char *path);
+
+int32_t aao_audio_play(void);
+int32_t aao_audio_pause(void);
+/**
+ * Seeks the audio clock/BGM. `bgm_gate_sec > 0` keeps BGM silent until that song time
+ * (practice-mode leading silence); pass `0` for an immediate seek.
+ */
+int32_t aao_audio_seek(double song_time_sec, double bgm_gate_sec);
+int32_t aao_audio_set_rate(double rate);
+int32_t aao_audio_set_bgm_volume(float volume);
+int32_t aao_audio_set_se_volume(float volume);
+int32_t aao_audio_unload_bgm(void);
+
+/**
  * Returns a heap-allocated NUL-terminated UTF-8 JSON snapshot of the audio engine
  * status and ClockAnchor. Callers MUST free the returned pointer with `aao_string_free`.
  */

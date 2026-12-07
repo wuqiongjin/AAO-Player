@@ -34,7 +34,23 @@ export interface PlaceholderPackAsset {
 
 export type PackAssetResolution = ResolvedPackFile | PlaceholderPackAsset;
 
-export type KeySoundSampleKind = 'tap' | 'slide' | 'flick' | 'skill' | 'miss' | 'slideHoldLoop';
+export interface PackResolveOptions {
+  /**
+   * 是否允许回退到类别默认包（默认 `true`）。
+   * 键音 `slideHoldLoop` 等“缺失即静默”的可选采样应传 `false`。
+   */
+  allowFallback?: boolean;
+}
+
+export type KeySoundSampleKind =
+  | 'tap'
+  | 'slide'
+  | 'flick'
+  | 'skill'
+  | 'miss'
+  | 'great'
+  | 'good'
+  | 'slideHoldLoop';
 
 export interface PackLoaderOptions {
   sources: PackSource[];
@@ -125,7 +141,9 @@ export class PackLoader {
   async resolveAsset(
     category: PackCategory,
     request: PackAssetRequest,
+    options?: PackResolveOptions,
   ): Promise<PackAssetResolution> {
+    const allowFallback = options?.allowFallback ?? true;
     const requestedPath = typeof request === 'string' ? request : null;
     if (requestedPath !== null && !isSafePackRelativePath(requestedPath)) {
       this.report(
@@ -147,7 +165,7 @@ export class PackLoader {
 
     let sawPack = false;
     let lastRelativePath: string | null = requestedPath;
-    for (const candidate of this.candidates(category)) {
+    for (const candidate of this.candidates(category, allowFallback)) {
       const pack = await this.resolveCandidatePack(category, candidate);
       if (!pack) {
         continue;
@@ -211,13 +229,21 @@ export class PackLoader {
       category,
       relativePath: lastRelativePath,
       reason,
-      fromFallback: this.candidates(category).some((candidate) => candidate.fromFallback),
+      fromFallback: this.candidates(category, allowFallback).some(
+        (candidate) => candidate.fromFallback,
+      ),
     };
   }
 
-  async resolveKeySoundSample(kind: KeySoundSampleKind): Promise<PackAssetResolution> {
-    return this.resolveAsset('keysound', (manifest) =>
-      manifest.category === 'keysound' ? (manifest.samples[kind] ?? null) : null,
+  async resolveKeySoundSample(
+    kind: KeySoundSampleKind,
+    options?: PackResolveOptions,
+  ): Promise<PackAssetResolution> {
+    return this.resolveAsset(
+      'keysound',
+      (manifest) =>
+        manifest.category === 'keysound' ? (manifest.samples[kind] ?? null) : null,
+      options,
     );
   }
 
@@ -227,14 +253,18 @@ export class PackLoader {
     );
   }
 
-  private candidates(category: PackCategory): Candidate[] {
+  private candidates(category: PackCategory, allowFallback = true): Candidate[] {
     const candidates: Candidate[] = [];
     const selected = this.selections[category];
     if (selected) {
       candidates.push({ selection: selected, fromFallback: false });
     }
     const fallback = this.defaultPacks[category];
-    if (fallback && (!selected || fallback.sourceId !== selected.sourceId || fallback.id !== selected.id)) {
+    if (
+      allowFallback &&
+      fallback &&
+      (!selected || fallback.sourceId !== selected.sourceId || fallback.id !== selected.id)
+    ) {
       candidates.push({ selection: fallback, fromFallback: true });
     }
     return candidates;

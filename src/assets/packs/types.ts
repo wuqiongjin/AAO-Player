@@ -155,6 +155,8 @@ export interface KeySoundSamples {
     3: string;
   };
   miss?: string;
+  great?: string;
+  good?: string;
   slideHoldLoop?: string;
 }
 

@@ -200,6 +200,8 @@ pub fn synthesize_default_key_sound(sample_rate: u32, id: KeySoundId) -> Arc<Aud
         KeySoundId::Directional2 => (0.075, 1180.0, 2250.0, 50.0, 0.65, 0.26),
         KeySoundId::Directional3 => (0.085, 1360.0, 2650.0, 44.0, 0.68, 0.28),
         KeySoundId::Miss => (0.090, 240.0, 110.0, 42.0, 0.50, 0.15),
+        KeySoundId::Great => (0.055, 1020.0, 480.0, 70.0, 0.62, 0.21),
+        KeySoundId::Good => (0.060, 760.0, 340.0, 90.0, 0.46, 0.18),
     };
 
     let frames = ((f64::from(sr) * duration_sec).round() as usize).max(64);

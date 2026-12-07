@@ -176,6 +176,57 @@ fn mixer_bgm_seek_leading_silence_gate_pause_resume_and_varispeed_clock() {
 }
 
 #[test]
+fn mixer_bgm_end_pauses_transport_and_play_restarts_from_zero() {
+    let sr = 48_000u32;
+    let anchor = Arc::new(ClockAnchorSlot::new());
+    let (mut cmd_tx, cmd_rx, reclaim_tx, _reclaim_rx) = create_mixer_channels(64, 16);
+    let mut mixer = AudioMixer::new(sr, cmd_rx, reclaim_tx, Arc::clone(&anchor));
+
+    // 0.1s BGM，从 0.09s 开始播放，渲染 0.05s 必然越过结尾。
+    cmd_tx
+        .push(AudioCommand::SwapBgm(Some(dc_buffer(sr, 4_800, 0.5))))
+        .unwrap();
+    cmd_tx
+        .push(AudioCommand::Seek {
+            song_time_sec: 0.09,
+            bgm_gate_sec: None,
+        })
+        .unwrap();
+    cmd_tx.push(AudioCommand::Play).unwrap();
+
+    let mut buf = vec![0.0f32; 2_400 * 2];
+    mixer.render(&mut buf, 1_000_000_000, 0.0);
+
+    // 再渲染 1 帧拿到新的 ClockAnchor：播完应自动暂停，且时钟钳制在音频时长。
+    let mut probe = vec![0.0f32; 2];
+    mixer.render(&mut probe, 1_050_000_000, 0.0);
+    let ended = anchor.read();
+    assert!(!ended.is_playing, "BGM end must auto-pause the transport");
+    assert!(
+        (ended.raw_audio_time_sec - 0.1).abs() < 1e-9,
+        "clock must clamp to BGM duration, got {}",
+        ended.raw_audio_time_sec
+    );
+
+    // 播完后再次 Play：从头重播，而不是停在结尾无声。
+    cmd_tx.push(AudioCommand::Play).unwrap();
+    let mut restart = vec![0.0f32; 96 * 2];
+    mixer.render(&mut restart, 1_100_000_000, 0.0);
+    let resumed = anchor.read();
+    assert!(resumed.is_playing, "Play after end must resume playback");
+    assert!(
+        resumed.raw_audio_time_sec.abs() < 1e-9,
+        "Play after end must restart from zero, got {}",
+        resumed.raw_audio_time_sec
+    );
+    assert!(
+        restart[0] > 0.4,
+        "restarted BGM should be audible, got {}",
+        restart[0]
+    );
+}
+
+#[test]
 fn mixer_slide_hold_loop_fades_and_keysound_disable_mutes_se_only() {
     let sr = 48_000u32;
     let anchor = Arc::new(ClockAnchorSlot::new());

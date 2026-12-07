@@ -1,10 +1,11 @@
 //! Control-plane C ABI exports for `aao-audio` (consumed by iOS Swift and Android JNI).
 
 use core::ffi::c_char;
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
+use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
-use aao_audio::{AudioEngine, IosSessionMetrics, KeySoundId};
+use aao_audio::{AudioEngine, IosSessionMetrics, KeySoundId, PlaybackRateMode};
 
 static AUDIO_ENGINE: OnceLock<Mutex<AudioEngine>> = OnceLock::new();
 
@@ -75,15 +76,9 @@ fn escape_json_str(input: &str) -> String {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn aao_audio_start() -> i32 {
-    let ok = with_engine(|engine| {
-        if engine.start().is_ok() {
-            engine.load_default_synth_key_sounds();
-            true
-        } else {
-            false
-        }
-    })
-    .unwrap_or(false);
+    // Real key-sound samples are loaded explicitly from the active pack (ticket 03 scope 5).
+    // Synthetic tones are only used by the host/stub backend and unit tests.
+    let ok = with_engine(|engine| engine.start().is_ok()).unwrap_or(false);
     if ok { 0 } else { -1 }
 }
 
@@ -128,6 +123,141 @@ pub extern "C" fn aao_audio_set_key_sound_enabled(enabled: bool) -> i32 {
 pub extern "C" fn aao_audio_set_user_offset_ms(offset_ms: f64) -> i32 {
     let _ = with_engine(|engine| engine.set_user_offset_ms(offset_ms));
     0
+}
+
+/// Converts an optional NUL-terminated UTF-8 path into a [`PathBuf`].
+///
+/// # Safety
+/// `path` must be null or point to a valid NUL-terminated string.
+unsafe fn c_path(path: *const c_char) -> Result<Option<PathBuf>, ()> {
+    if path.is_null() {
+        return Ok(None);
+    }
+    let text = unsafe { CStr::from_ptr(path) }.to_str().map_err(|_| ())?;
+    if text.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(PathBuf::from(text)))
+    }
+}
+
+/// Loads one real key-sound sample from a local filesystem path, resampled to the active
+/// hardware output rate. `path == NULL` or `""` clears the slot (silent).
+///
+/// Returns `0` on success, `-1` on decode/engine failure, `-2` for an invalid slot id,
+/// and `-3` for an invalid (non-UTF-8) path.
+///
+/// # Safety
+/// `path` must be null or a valid NUL-terminated UTF-8 C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn aao_audio_load_key_sound(id: u8, path: *const c_char) -> i32 {
+    let Some(slot) = KeySoundId::from_u8(id) else {
+        return -2;
+    };
+    let Ok(path) = (unsafe { c_path(path) }) else {
+        return -3;
+    };
+    let result = with_engine(|engine| match &path {
+        Some(path) => engine.load_key_sound_file(slot, path).is_ok(),
+        None => {
+            engine.clear_key_sound(slot);
+            true
+        }
+    });
+    match result {
+        Some(true) => 0,
+        _ => -1,
+    }
+}
+
+/// Loads the optional slide-hold loop sample. `path == NULL` or `""` keeps the channel silent.
+///
+/// # Safety
+/// `path` must be null or a valid NUL-terminated UTF-8 C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn aao_audio_load_slide_hold_loop(path: *const c_char) -> i32 {
+    let Ok(path) = (unsafe { c_path(path) }) else {
+        return -1;
+    };
+    let result = with_engine(|engine| match &path {
+        Some(path) => engine.load_slide_hold_loop_file(path).is_ok(),
+        None => {
+            engine.clear_slide_hold_loop();
+            true
+        }
+    });
+    match result {
+        Some(true) => 0,
+        _ => -1,
+    }
+}
+
+/// Loads a real BGM file from a local path (MP3/OGG/WAV, resampled to hardware rate) and
+/// returns its duration in seconds, or a negative value on failure.
+///
+/// # Safety
+/// `path` must be a valid NUL-terminated UTF-8 C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn aao_audio_load_bgm(path: *const c_char) -> f64 {
+    let Ok(Some(path)) = (unsafe { c_path(path) }) else {
+        return -1.0;
+    };
+    with_engine(|engine| engine.load_bgm_file(&path).unwrap_or(-1.0)).unwrap_or(-1.0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn aao_audio_play() -> i32 {
+    with_engine(|engine| engine.play()).map(|_| 0).unwrap_or(-1)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn aao_audio_pause() -> i32 {
+    with_engine(|engine| engine.pause())
+        .map(|_| 0)
+        .unwrap_or(-1)
+}
+
+/// Seeks the master clock/BGM. `bgm_gate_sec > 0` keeps BGM silent until that song time
+/// (practice-mode leading silence); otherwise BGM starts immediately at `song_time_sec`.
+#[unsafe(no_mangle)]
+pub extern "C" fn aao_audio_seek(song_time_sec: f64, bgm_gate_sec: f64) -> i32 {
+    let gate = if bgm_gate_sec.is_finite() && bgm_gate_sec > 0.0 {
+        Some(bgm_gate_sec)
+    } else {
+        None
+    };
+    with_engine(|engine| engine.seek(song_time_sec, gate))
+        .map(|_| 0)
+        .unwrap_or(-1)
+}
+
+/// Sets practice-mode playback rate (Varispeed). Clamped to `0.25..=4.0` by the mixer.
+#[unsafe(no_mangle)]
+pub extern "C" fn aao_audio_set_rate(rate: f64) -> i32 {
+    with_engine(|engine| engine.set_rate(rate, PlaybackRateMode::Varispeed))
+        .map(|_| 0)
+        .unwrap_or(-1)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn aao_audio_set_bgm_volume(volume: f32) -> i32 {
+    with_engine(|engine| engine.set_bgm_volume(volume))
+        .map(|_| 0)
+        .unwrap_or(-1)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn aao_audio_set_se_volume(volume: f32) -> i32 {
+    with_engine(|engine| engine.set_se_volume(volume))
+        .map(|_| 0)
+        .unwrap_or(-1)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn aao_audio_unload_bgm() -> i32 {
+    with_engine(|engine| engine.unload_bgm())
+        .map(|_| 0)
+        .unwrap_or(-1)
 }
 
 #[unsafe(no_mangle)]

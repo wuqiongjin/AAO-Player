@@ -7,6 +7,8 @@ const { withAndroidManifest, withAppBuildGradle, withXcodeProject } = require('e
  * 2. Configures Android release signing: uses `AAO_RELEASE_STORE_FILE` env keystore when
  *    provided in CI, and falls back to the debug signing config in M0 so Release APKs
  *    produced without formal release credentials remain directly installable on device.
+ * 3. Embeds `.local-assets/test-media` (Bestdori test BGM for ticket 03 smoke tests) under
+ *    `aao-packs/test-media` in Debug builds only; Release builds never include it.
  */
 function withSensorLandscape(config) {
   return withAndroidManifest(config, (mod) => {
@@ -89,6 +91,12 @@ function withBundledPackBuildPhase(config) {
       '    rm -rf "${DEST_DIR}"',
       '    mkdir -p "$(dirname "${DEST_DIR}")"',
       '    cp -R "${SRC_DIR}" "${DEST_DIR}"',
+      '    TEST_SRC="${ROOT_DIR}/.local-assets/test-media"',
+      '    if [ "${CONFIGURATION:-}" = "Debug" ] && [ -d "${TEST_SRC}" ]; then',
+      '      cp -R "${TEST_SRC}" "${DEST_DIR}/test-media"',
+      '      TEST_KB=$(du -sk "${TEST_SRC}" | cut -f1)',
+      '      echo "+test-media-${TEST_KB}" >> "${DEST_DIR}/_bundle-version.txt"',
+      '    fi',
       '  else',
       '    echo "error: AAO_EMBED_ASSETS 已开启，但 ${SRC_DIR} 不存在；先运行 assets-sync 与 materialize-packs" >&2',
       '    exit 1',

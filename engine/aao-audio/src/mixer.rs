@@ -368,6 +368,15 @@ impl AudioMixer {
                 }
             }
             self.cursor_sec += (num_frames as f64) * dt_per_frame;
+
+            // BGM 播完即停在结尾：主时钟不再越过音频末尾继续走（UI 时间同步冻结）。
+            if let Some(bgm) = self.bgm.as_ref() {
+                let end_sec = bgm.duration_sec();
+                if self.cursor_sec >= end_sec {
+                    self.cursor_sec = end_sec;
+                    self.is_playing = false;
+                }
+            }
         }
 
         // 2. Mix active one-shot voices (key sounds + metronome ticks).
@@ -492,6 +501,12 @@ impl AudioMixer {
         while let Ok(cmd) = self.cmd_rx.pop() {
             match cmd {
                 AudioCommand::Play => {
+                    // 播放到 BGM 末尾后再次 Play：从头重播，避免停在结尾无声。
+                    if let Some(bgm) = self.bgm.as_ref()
+                        && self.cursor_sec >= bgm.duration_sec()
+                    {
+                        self.cursor_sec = 0.0;
+                    }
                     self.is_playing = true;
                 }
                 AudioCommand::Pause => {

@@ -131,7 +131,7 @@ describe('pack.json v1 校验器', () => {
     expectInvalid(rankMissing, 'rankLetters.files.ss');
   });
 
-  it('keysound 必需采样缺失拒绝，miss / slideHoldLoop 可选', () => {
+  it('keysound 必需采样缺失拒绝，miss / great / good / slideHoldLoop 可选', () => {
     const missingDirectional = loadFixture('keysound');
     delete ((missingDirectional.samples as Record<string, unknown>).directional as Record<string, unknown>)['3'];
     expectInvalid(missingDirectional, 'samples.directional.3');
@@ -139,6 +139,8 @@ describe('pack.json v1 校验器', () => {
     const optional = loadFixture('keysound');
     const samples = optional.samples as Record<string, unknown>;
     delete samples.miss;
+    delete samples.great;
+    delete samples.good;
     delete samples.slideHoldLoop;
     expect(validatePackManifest(optional).ok).toBe(true);
   });

@@ -68,6 +68,51 @@ public class AaoEngineBridgeModule: Module {
       _ = aao_audio_set_user_offset_ms(offsetMs)
     }
 
+    // Real key-sound/BGM loading runs on Expo's module queue (AsyncFunction) and decodes
+    // straight from local filesystem paths; audio bytes never cross the JS bridge.
+    AsyncFunction("audioLoadKeySound") { (id: Int, path: String) -> Bool in
+      guard id >= 0 && id <= Int(UInt8.max) else {
+        return false
+      }
+      return path.withCString { aao_audio_load_key_sound(UInt8(id), $0) == 0 }
+    }
+
+    AsyncFunction("audioLoadSlideHoldLoop") { (path: String) -> Bool in
+      path.withCString { aao_audio_load_slide_hold_loop($0) == 0 }
+    }
+
+    AsyncFunction("audioLoadBgm") { (path: String) -> Double in
+      path.withCString { aao_audio_load_bgm($0) }
+    }
+
+    Function("audioPlay") { () -> Void in
+      _ = aao_audio_play()
+    }
+
+    Function("audioPause") { () -> Void in
+      _ = aao_audio_pause()
+    }
+
+    Function("audioSeek") { (songTimeSec: Double, bgmGateSec: Double) -> Void in
+      _ = aao_audio_seek(songTimeSec, bgmGateSec)
+    }
+
+    Function("audioSetRate") { (rate: Double) -> Void in
+      _ = aao_audio_set_rate(rate)
+    }
+
+    Function("audioSetBgmVolume") { (volume: Double) -> Void in
+      _ = aao_audio_set_bgm_volume(Float(volume))
+    }
+
+    Function("audioSetSeVolume") { (volume: Double) -> Void in
+      _ = aao_audio_set_se_volume(Float(volume))
+    }
+
+    Function("audioUnloadBgm") { () -> Void in
+      _ = aao_audio_unload_bgm()
+    }
+
     Function("audioGetStatusJson") { () -> String in
       guard let raw = aao_audio_status_json() else {
         return "{}"

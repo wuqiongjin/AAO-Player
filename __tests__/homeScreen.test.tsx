@@ -1,8 +1,11 @@
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import {
   AudioKeySoundId,
+  ensureBundledPacks,
   getAudioStatus,
   getEngineVersion,
+  loadBgm,
+  playBgm,
   setMetronome,
   setSlideHoldLoop,
   startAudio,
@@ -21,6 +24,8 @@ jest.mock('aao-engine-bridge', () => ({
     Directional2: 5,
     Directional3: 6,
     Miss: 7,
+    Great: 8,
+    Good: 9,
   },
   getEngineVersion: jest.fn(),
   startAudio: jest.fn(),
@@ -31,6 +36,17 @@ jest.mock('aao-engine-bridge', () => ({
   setKeySoundEnabled: jest.fn(),
   setUserOffsetMs: jest.fn(),
   getAudioStatus: jest.fn(),
+  ensureBundledPacks: jest.fn(),
+  loadKeySound: jest.fn(),
+  loadSlideHoldLoop: jest.fn(),
+  loadBgm: jest.fn(),
+  playBgm: jest.fn(),
+  pauseBgm: jest.fn(),
+  seekBgm: jest.fn(),
+  setPlaybackRate: jest.fn(),
+  setBgmVolume: jest.fn(),
+  setSeVolume: jest.fn(),
+  unloadBgm: jest.fn(),
 }));
 
 const mockedGetEngineVersion = jest.mocked(getEngineVersion);
@@ -40,12 +56,17 @@ const mockedTriggerKeySound = jest.mocked(triggerKeySound);
 const mockedSetSlideHoldLoop = jest.mocked(setSlideHoldLoop);
 const mockedSetMetronome = jest.mocked(setMetronome);
 const mockedGetAudioStatus = jest.mocked(getAudioStatus);
+const mockedEnsureBundledPacks = jest.mocked(ensureBundledPacks);
+const mockedLoadBgm = jest.mocked(loadBgm);
+const mockedPlayBgm = jest.mocked(playBgm);
 
 describe('HomeScreen', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockedStartAudio.mockReturnValue(true);
     mockedTriggerKeySound.mockReturnValue(true);
+    mockedEnsureBundledPacks.mockResolvedValue('');
+    mockedLoadBgm.mockResolvedValue(238.0);
     mockedGetAudioStatus.mockReturnValue({
       backendName: 'oboe-aaudio',
       sharingMode: 'exclusive',
@@ -109,5 +130,25 @@ describe('HomeScreen', () => {
 
     await fireEvent.press(screen.getByTestId('audio-toggle-btn'));
     expect(mockedStopAudio).toHaveBeenCalledTimes(1);
+  });
+
+  it('loads the dev Bestdori BGM from a local path and drives play controls', async () => {
+    mockedGetEngineVersion.mockReturnValue('aao-engine 0.1.0');
+
+    await render(<HomeScreen />);
+    await fireEvent.press(screen.getByTestId('audio-toggle-btn'));
+    // 键音自动装载走空根（不触发真实 FS）；随后 BGM 冒烟使用内置测试媒体根。
+    mockedEnsureBundledPacks.mockResolvedValue('/test-packs');
+    await fireEvent.press(screen.getByTestId('audio-bgm-load-btn'));
+
+    await waitFor(() => {
+      expect(mockedLoadBgm).toHaveBeenCalledWith(
+        '/test-packs/test-media/bgm/bgm001.mp3',
+      );
+    });
+    expect(screen.getByTestId('audio-bgm-status').props.children).toContain('BGM 0:00 / 3:58');
+
+    await fireEvent.press(screen.getByTestId('audio-bgm-play-btn'));
+    expect(mockedPlayBgm).toHaveBeenCalledTimes(1);
   });
 });
