@@ -16,7 +16,7 @@
    - 支持三类路由：
      - `aaoplayer://play?package=<fileUri>&start=<sec>&returnUrl=<scheme>`（拉起即进入试玩，结算或退出时若带合法 `returnUrl` 可一键跳转回调用方 App）；
      - `aaoplayer://lan?host=...&port=...&token=...`（直达局域网配对）；
-     - `aaoplayer://source?url=<manifestUrl>`（一键打开新增资源源确认弹窗）。
+     - `aaoplayer://source?url=<manifestUrl>`（一键打开新增资源来源确认弹窗）。
 2. **`.aaopkg` 本地交换包规范与解析**：
    - 标准 ZIP 封装：`meta.json`（标题/歌手/谱师署名/难度/等级/时长/规则版本）+ `chart.json` + 可选 `audio.*` + 可选 `cover.*`；
    - 校验压缩包大小、路径穿越（Zip Slip 防护）与字段合法性；导入后可选择「立即试玩」或「存入离线曲库」。

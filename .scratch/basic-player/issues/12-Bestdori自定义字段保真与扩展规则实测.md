@@ -23,5 +23,6 @@
 ## 锁测 / 验证
 
 - 本票为 `research` 票，不改产品代码；所有结论必须附真实接口返回摘录（不含账号凭据）与可复现测试样例 JSON。
+- **语料口径（2026-12-07 定案）**：一律使用真实谱面——实测样本从 Bestdori 拉取（官方谱 + 2～3 张社区谱，落 `.local-resource-packs/`，不入库），不再以合成谱替代；合成谱只保留 `chart-cross-repo-regression.mjs` 里的数值回归用途。
 
 ## Comments

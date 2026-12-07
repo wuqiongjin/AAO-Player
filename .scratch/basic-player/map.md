@@ -4,27 +4,30 @@
 
 ## Decisions-so-far
 
-- **架构与生态边界**（2026-11-26 定案，2026-11-27 修订）：详见 [ADR-0001](../../docs/adr/0001-架构选型与生态边界.md) —— React Native（Expo Prebuild）UI 壳 + Rust 跨端打歌核（`wgpu` + `Oboe`/`CoreAudio` + 原生触控）；Android APK + iOS 未签名 IPA；全应用锁定横屏 + 手机/平板一等适配；零内置版权包 + 6 类外部资源源；谱面编译管线 + 解耦视觉流速轴 +「AAO 规则 / Bestdori 社区规则」双规则集切换。
+- **架构与生态边界**（2026-11-26 定案，2026-11-27 修订）：详见 [ADR-0001](../../docs/adr/0001-架构选型与生态边界.md) —— React Native（Expo Prebuild）UI 壳 + Rust 跨端打歌核（`wgpu` + `Oboe`/`CoreAudio` + 原生触控）；Android APK + iOS 未签名 IPA；全应用锁定横屏 + 手机/平板一等适配；零内置版权包 + 6 类外部资源来源；谱面编译管线 + 解耦视觉流速轴 +「AAO 规则 / Bestdori 社区规则」双规则集切换。
 - **构建基线落地口径**（2026-12-02 实现 / 2026-12-06 结票，非定案）：纯 CNG（`/android`、`/ios` 与编译产物 gitignore，自定义原生代码收拢在 `modules/` 与 `plugins/`）；Rust Workspace 5 member + `aao-engine` 统一 FFI（JNI + C ABI）；CNB Debug 流水线与 GitHub Android 构建通过 `gradle-mirrors.init.gradle`（Maven Central → 腾讯云、`plugins.gradle.org` → 阿里云）绕开共享出口 IP 429。本地已实测 Debug/Release APK 构建与签名；Android 真机与 iPad 真机冒烟均通过（iPad 显示 FFI 连通与平板横屏 viewport）。详见 [票 01 实现记录](./issues/01-工程骨架与双端构建基线.md)。
 - **开发环境**（2026-12-01 本轮实现口径·待验收）：采用 CNB 云原生开发的预构建镜像（`.ide/Dockerfile`）+ `copy-on-write` 缓存卷 + 幂等引导脚本，不采用纯 `setup.sh`。**尚未经用户拍板**，CNB 镜像重建与二次启动缓存命中未实跑，不纳入 `basic-player` effort 验收。
 - **effort 边界**（2026-12-06 定案·用户）：`basic-player` 只覆盖双端构建基线与真机冒烟；release / 发版流水线不在本 effort 内。
 - **票 02 谱面解析与编译管线口径**（2026-12-06 定案·用户）：100% 对齐 AAO Editor `ADR-0009`/`0010`/`0014`（首条生效 BPM 为时间原点、`time < 0` 跳过且不计入可玩音符数与开局 combo、同严硬拒绝闸门、双口径键音、编译期镜像与预派生）；「复合滑尾方向键」与扩展变速 JSON 解释移出 M0（待票 12 实测后定案），票 02 仅留 `TimeScaleTimeline` 轻量接缝与 `RuleProfile` 占位。详见 [ADR-0001](../../docs/adr/0001-架构选型与生态边界.md) 与 [票 02](./issues/02-谱面解析与编译管线.md)。
+- **开发期真实素材基准**（2026-12-07 定案·用户）：开发与验收一律以真实素材为基准，不再以合成键音 / 占位纹理 / 原创默认包作为验收依据；素材经取件脚本落入 gitignore 目录，仅用于本地构建与真机验证（提交与发布闸门不变）。取件链路复刻上游 `assets-sync`（编码常量兜底 + `ASSETS_SOURCE` 逃生口 + token 候选链 + `--check`），7 条 payload 根；`*.gen.ts` 注册表经 dev 期投影**物化为标准 `pack.json` 资源包**，开发期与运行时共用同一 loader（`bundled` / `zip` / `http` 三种来源）。连带调整：03 重开补真实键音/BGM 链路；04 首日消费真实图集；07 交出 `pack.json` 所有权并降为发布前默认包；新增票 13 承接格式与内置来源；08 只保留网络与 zip 两条来源；12 语料改真实谱。
+- **未发布阶段允许内置素材**（2026-12-07 定案·用户）：本地构建可用 `AAO_EMBED_ASSETS=1` 把 `.local-assets` 打进产物（debug / release 均可），仅限自用与团队内测；素材永不进 git；发版前由校验脚本拦截内置产物。
 
 ## 里程碑与票清单
 
 ### M0 — 垂直切片与工程地基
 - `resolved` [01-工程骨架与双端构建基线](./issues/01-工程骨架与双端构建基线.md) (`chore`) — Expo Prebuild + Rust Workspace + CNB 云原生开发环境/构建缓存 + Android APK / iOS 未签名 IPA 构建基线。
 - `resolved` [02-谱面解析与编译管线](./issues/02-谱面解析与编译管线.md) (`feature`, blocked by `01`) — `aao-chart`：Bestdori JSON 校验与解析、非单调滑条规范化、`BpmTimeline`、编译期预派生与双口径键音、`TimeScaleTimeline` 轻量接缝。
-- `resolved` [03-低延迟音频引擎与主时钟](./issues/03-低延迟音频引擎与主时钟.md) (`feature`, blocked by `01`) — `aao-audio`：Android Oboe + iOS CoreAudio 低延迟输出、BGM 解码、键音同刻归并/响度归一混音与音频主时钟。
-- `open` [04-wgpu渲染管线与原生触控视图](./issues/04-wgpu渲染管线与原生触控视图.md) (`feature`, blocked by `01, 02, 03`) — `aao-render` + Expo Native Module：`SurfaceView`/`MTKView` 120Hz `wgpu` 渲染、WGSL 滑条带体、原生多点触控直传与手机/平板自适应投影。
+- `open` [03-低延迟音频引擎与主时钟](./issues/03-低延迟音频引擎与主时钟.md) (`feature`, blocked by `01`) — `aao-audio`：Android Oboe + iOS CoreAudio 低延迟输出、BGM 解码、键音同刻归并/响度归一混音与音频主时钟；**2026-12-07 重开**：补真实键音包加载链路，并以真实键音 + 真实 BGM 复验。
+- `open` [13-资源包格式与内置资源来源](./issues/13-资源包格式与内置资源来源.md) (`feature`, blocked by `01`) — `pack.json` v1 规范、dev 期物化脚本产物、`bundled` 只读来源、缺件逐项兜底；产物即票 08 协议的第一个资源包。
+- `open` [04-wgpu渲染管线与原生触控视图](./issues/04-wgpu渲染管线与原生触控视图.md) (`feature`, blocked by `01, 02, 03, 13`) — `aao-render` + Expo Native Module：`SurfaceView`/`MTKView` 120Hz `wgpu` 渲染、WGSL 滑条带体、原生多点触控直传与手机/平板自适应投影；**首日消费真实皮肤图集与判定位图**。
 
 ### M1 — 核心判定、校准、练习与本地成绩
 - `open` [05-核心判定引擎与极端谱面边界](./issues/05-核心判定引擎与极端谱面边界.md) (`feature`, blocked by `02, 03, 04`) — `aao-judge`：对齐邦邦/Sonolus 判定窗口、轨道区域占领滑条（含 SP 绿条）、Directional/Flick、倒流/越界轨/首条 BPM 之前（`time < 0`）口径。
 - `open` [06-延迟校准与打歌偏好设置](./issues/06-延迟校准与打歌偏好设置.md) (`feature`, blocked by `03, 04, 05`) — 听拍自动/手动偏移校准、独立键音开关/音量、流速/音符大小/轨宽/判定线纵移/镜像、基础练习模式（倍速/指定起播/无敌）。
-- `open` [07-原创默认资源包与本地成绩存档](./issues/07-原创默认资源包与本地成绩存档.md) (`feature`, blocked by `04, 05`) — 零版权原创默认皮肤/判定字/基础键音（统一 `pack.json` 布局）+ 本地成绩数据库、结算页与 FAST/SLOW 统计。
+- `open` [07-原创默认资源包与本地成绩存档](./issues/07-原创默认资源包与本地成绩存档.md) (`feature`, blocked by `04, 05, 13`) — 本地成绩数据库、结算页与 FAST/SLOW 统计；原创默认包降为**发布前 backlog**（`pack.json` 布局已移交票 13），不再阻塞里程碑。
 
-### M2 — 资源源与 Bestdori 曲库
-- `open` [08-外部资源源协议与皮肤包管理](./issues/08-外部资源源协议与皮肤包管理.md) (`feature`, blocked by `04, 07`) — 6 类 `manifest.json` 网址拉取、SHA-256 校验、本地 `.zip` 导入、分类切换与缺件兜底。
+### M2 — 资源来源与 Bestdori 曲库
+- `open` [08-外部资源来源协议与皮肤包管理](./issues/08-外部资源来源协议与皮肤包管理.md) (`feature`, blocked by `04, 13`) — 6 类 `manifest.json` 网址拉取、SHA-256 校验、本地 `.zip` 导入、分类切换与缺件兜底；内置只读来源薄片已由票 13 先行落地，本票只补网络与导入两条来源。
 - `open` [09-Bestdori曲库接入与离线缓存曲库](./issues/09-Bestdori曲库接入与离线缓存曲库.md) (`feature`, blocked by `01, 07`) — 复用 AAO Editor 协议层（原生 fetch 无 CORS），官方谱/社区谱搜索试玩 + 离线缓存曲库（统一 SHA-256 `BlobStore`）、收藏夹、缓存管理与横屏双栏 UI。
 
 ### M3 — 跨端生态联动
@@ -38,4 +41,4 @@
 
 - 安卓主流国产机型在 Oboe `PerformanceMode::LowLatency` + `SharingMode::Exclusive` 下的实测往返延迟与蓝牙切换重连行为（票 03 实测）。
 - Bestdori 服务端对 `BPM` / `Single` / `Slide` 上额外自定义字段（字符串/数字/嵌套对象）的精确白名单或保留行为（票 12 实测）。
-- AAO Editor 侧配套能力（本仓外，需在 `bangdream-editor` 另开票）：① 将 `assets-sync` 快照导出为标准 `manifest.json` 资源源的脚本；② 局域网测谱本地服务端与推送 UI。
+- AAO Editor 侧配套能力（本仓外，需在 `bangdream-editor` 另开票）：① 让构建产物额外直出标准 `pack.json` / `manifest.json`（本仓 dev 期投影已先行自产，待上游直出后换源即可）；② 局域网测谱本地服务端与推送 UI。
