@@ -10,11 +10,11 @@
 
 | 资产类别 | AAO Editor 位置 | 复用方式与缺口 |
 | --- | --- | --- |
-| 音符与方向键皮肤 | `public/assets/skins/` + `src/rendering/skin/gen/noteSkinRegistry.gen.ts` | 导出为外部资源来源 zip/manifest；直接复用图集切图坐标 |
+| 音符与方向键皮肤 | `public/assets/skins/` + `src/rendering/skin/gen/noteSkinRegistry.gen.ts` | 拆为 `note-skin` 与 `directional-flick` 两个 pack 单元导出；直接复用图集切图坐标 |
 | 场地与表演背景 | `public/assets/sim/{fieldskin,bgskin}/` + `src/preview/video/sim/gen/simAssetPacks.gen.ts` | 导出为外部资源来源；原创「AAO 舞台」(`public/assets/preview/aao-stage-frame-bg.webp`) 可引入 `assets-default/` 作为内置默认舞台 |
-| 特效与数字精灵 | `public/assets/sim/sprites/jp/{combo,digits,particles}.png` | 导出为外部资源来源 |
-| 判定字与 HUD | `public/assets/game-ui/` | 现有只裁了 `PERFECT`/`AUTO`，资源来源需补齐 `GREAT/GOOD/BAD/MISS/FAST/SLOW` |
-| 键音素材包 | `src/assets/audio/keysounds/` | 导出为外部资源来源；需补齐长条按住循环音与失误反馈音（或在原创默认包自制） |
+| 特效与数字精灵 | `public/assets/sim/sprites/jp/{combo,digits,particles}.png` | 与判定字/HUD 合并进 `game-ui` pack |
+| 判定字与 HUD | `public/assets/game-ui/` | 判定位图已实测 8 个逻辑判定字（7 个文字区域）；与 HUD / 结算图 / 结算音效 / `sim/sprites` 一并归 `game-ui` pack |
+| 键音素材包 | `src/assets/audio/keysounds/` | 按 `samples` 导出为外部资源来源；`miss` / `slideHoldLoop` 可选，缺失时回退原创默认包或静默 |
 
 ### 1.2 代码与算法层
 
@@ -79,16 +79,29 @@ flowchart TB
   "updatedAt": "2026-11-26T00:00:00Z",
   "packs": {
     "noteSkins": [
-      { "id": "skin00", "name": "Skin 00", "url": "skins/skin00.zip", "sha256": "...", "bytes": 128000 }
+      {
+        "id": "skin00",
+        "name": "Skin 00",
+        "url": "skins/skin00.zip",
+        "sha256": "...",
+        "bytes": 128000,
+        "directionalFlick": "directionalflickskin00"
+      }
+    ],
+    "directionalFlicks": [
+      { "id": "directionalflickskin00", "name": "Directional Skin 00", "url": "skins/directionalflickskin00.zip", "sha256": "...", "bytes": 64000 }
     ],
     "fieldSkins": [],
     "backgrounds": [],
-    "judgeSkins": [],
-    "effectSkins": [],
+    "gameUi": [
+      { "id": "default", "name": "Default Game UI", "url": "game-ui/default.zip", "sha256": "...", "bytes": 848000 }
+    ],
     "keySounds": []
   }
 }
 ```
+
+清单按 6 个 **pack 装载单元**组织；展示层再组合为音符皮肤（`note-skin` + `directional-flick`）、场地、表演背景、判定字与特效数字（同一个 `game-ui` 包的两栏）、键音。激活键使用 `sourceId + category + id`，entry 可带 `version` / `updatedAt`。
 
 ### 3.2 局域网测谱（AAO Editor → AAO Player）
 - mDNS 服务类型：`_aao-test._tcp.local.`；二维码 URI：`aaoplayer://lan?host=<ip>&port=<port>&token=<token>`。

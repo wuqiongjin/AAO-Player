@@ -15,7 +15,7 @@
 | --- | --- | --- |
 | AAO 模拟器 | AAO Player | 本产品本体：独立移动端（Android / iOS，手机与平板）音游游玩软件，与编辑器内只读预览画面「仿真场」严格区隔。_Avoid_: 仿真场、游玩端 |
 | 资源来源 | Resource source | 模拟器获取素材包的来源：外部清单网址（`manifest.json`）、本地 `.zip` 导入，以及**仅开发期存在**的内置只读来源（`bundled`）。安装包本体不含版权素材。_Avoid_: 外部快照仓（编辑器 `assets-sync` 私有镜像源）、下载源 |
-| 资源包 | Resource pack | 资源来源下发的单类素材单元：一个目录 + `pack.json` 描述文件 + 二进制素材（音符皮肤 / 场地 / 表演背景 / 判定字与 HUD / 键音）。内置 `bundled` 包、下载包、导入 `.zip` 包**共用同一格式与同一加载器**。_Avoid_: 皮肤包（只是其中一类）、私有清单格式 |
+| 资源包 | Resource pack | 资源来源下发的单类素材单元：一个目录 + `pack.json` 描述文件 + 二进制素材。按 6 个 pack 装载单元组织：`note-skin` / `directional-flick` / `fieldskin` / `bgskin` / `game-ui` / `keysound`；界面上再组合为音符皮肤、场地、表演背景、判定字、特效与数字、键音六栏。内置 `bundled` 包、下载包、导入 `.zip` 包**共用同一格式与同一加载器**。_Avoid_: 皮肤包（只是其中一类）、私有清单格式 |
 | 原创默认包 | Built-in default pack | 随安装包自带的一套零版权风险 AAO 原创音符皮肤、舞台背景、判定字与基础键音，与外部资源包同构（同为 `pack.json` 载荷形态），**只作缺件时的逐项兜底，不是开发与验收基准**。_Avoid_: 官方默认皮肤、默认资源 |
 | 局域网测谱 | LAN chart testing | 电脑端 AAO Editor 在局域网内向 AAO 模拟器推送当前谱面、哈希去重缓存的音频及可选播放位置/标记点，实现改谱后快速真机试玩的联动能力。_Avoid_: 发布、实时同步编辑 |
 | 本地交换包 | Local chart package | 扩展名 `.aaopkg` 的标准 ZIP 谱面打包文件（含 `meta.json`、`chart.json` 与可选音频/封面），供离线分享与未来移动端 AAO Editor 一键拉起试玩。_Avoid_: 工程文件（那是编辑器内部存储结构） |

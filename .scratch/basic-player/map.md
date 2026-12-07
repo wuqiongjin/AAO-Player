@@ -11,14 +11,16 @@
 - **票 02 谱面解析与编译管线口径**（2026-12-06 定案·用户）：100% 对齐 AAO Editor `ADR-0009`/`0010`/`0014`（首条生效 BPM 为时间原点、`time < 0` 跳过且不计入可玩音符数与开局 combo、同严硬拒绝闸门、双口径键音、编译期镜像与预派生）；「复合滑尾方向键」与扩展变速 JSON 解释移出 M0（待票 12 实测后定案），票 02 仅留 `TimeScaleTimeline` 轻量接缝与 `RuleProfile` 占位。详见 [ADR-0001](../../docs/adr/0001-架构选型与生态边界.md) 与 [票 02](./issues/02-谱面解析与编译管线.md)。
 - **开发期真实素材基准**（2026-12-07 定案·用户）：开发与验收一律以真实素材为基准，不再以合成键音 / 占位纹理 / 原创默认包作为验收依据；素材经取件脚本落入 gitignore 目录，仅用于本地构建与真机验证（提交与发布闸门不变）。取件链路复刻上游 `assets-sync`（编码常量兜底 + `ASSETS_SOURCE` 逃生口 + token 候选链 + `--check`），7 条 payload 根；`*.gen.ts` 注册表经 dev 期投影**物化为标准 `pack.json` 资源包**，开发期与运行时共用同一 loader（`bundled` / `zip` / `http` 三种来源）。连带调整：03 重开补真实键音/BGM 链路；04 首日消费真实图集；07 交出 `pack.json` 所有权并降为发布前默认包；新增票 13 承接格式与内置来源；08 只保留网络与 zip 两条来源；12 语料改真实谱。
 - **未发布阶段允许内置素材**（2026-12-07 定案·用户）：本地构建可用 `AAO_EMBED_ASSETS=1` 把 `.local-assets` 打进产物（debug / release 均可），仅限自用与团队内测；素材永不进 git；发版前由校验脚本拦截内置产物。
+- **票 13 资源包格式对齐**（2026-12-07 定案·用户）：`pack.json` 唯一加载器放 RN/TS 侧（校验/来源/路径解析），Rust 只消费绝对路径与坐标/采样元数据；`game-ui` 包纳入 `sim/sprites/jp/{combo,digits,particles}.png`（27 文件）；`rank-letter` 本轮仅 SS 显式声明；`bundled` 由原生模块递归复制到私有目录。详见 [票 13](./issues/13-资源包格式与内置资源来源.md)。
+- **票 08 manifest 与 13 pack 单元对齐**（2026-12-07 定案·用户）：`manifest.json` 按 6 个 pack 装载单元定义（`note-skin` / `directional-flick` / `fieldskin` / `bgskin` / `game-ui` / `keysound`）；音符皮肤 = `note-skin` + `directional-flick`，`game-ui` 单包驱动判定字/特效两栏；激活键 `sourceId + category + id`，pack 带 `version` / `sha256` / `bytes`；本地 `.zip` v1 单包；外部包允许部分包并逐项回退。详见 [票 08](./issues/08-外部资源来源协议与皮肤包管理.md)。
 
 ## 里程碑与票清单
 
 ### M0 — 垂直切片与工程地基
 - `resolved` [01-工程骨架与双端构建基线](./issues/01-工程骨架与双端构建基线.md) (`chore`) — Expo Prebuild + Rust Workspace + CNB 云原生开发环境/构建缓存 + Android APK / iOS 未签名 IPA 构建基线。
 - `resolved` [02-谱面解析与编译管线](./issues/02-谱面解析与编译管线.md) (`feature`, blocked by `01`) — `aao-chart`：Bestdori JSON 校验与解析、非单调滑条规范化、`BpmTimeline`、编译期预派生与双口径键音、`TimeScaleTimeline` 轻量接缝。
-- `open` [03-低延迟音频引擎与主时钟](./issues/03-低延迟音频引擎与主时钟.md) (`feature`, blocked by `01`) — `aao-audio`：Android Oboe + iOS CoreAudio 低延迟输出、BGM 解码、键音同刻归并/响度归一混音与音频主时钟；**2026-12-07 重开**：补真实键音包加载链路，并以真实键音 + 真实 BGM 复验。
-- `open` [13-资源包格式与内置资源来源](./issues/13-资源包格式与内置资源来源.md) (`feature`, blocked by `01`) — `pack.json` v1 规范、dev 期物化脚本产物、`bundled` 只读来源、缺件逐项兜底；产物即票 08 协议的第一个资源包。
+- `open` [03-低延迟音频引擎与主时钟](./issues/03-低延迟音频引擎与主时钟.md) (`feature`, blocked by `01`, `13`) — `aao-audio`：Android Oboe + iOS CoreAudio 低延迟输出、BGM 解码、键音同刻归并/响度归一混音与音频主时钟；**2026-12-07 重开**：补真实键音包加载链路，并以真实键音 + 真实 BGM 复验。
+- `resolved` [13-资源包格式与内置资源来源](./issues/13-资源包格式与内置资源来源.md) (`feature`, blocked by `01`) — `pack.json` v1 规范、dev 期物化脚本产物、`bundled` 只读来源、缺件逐项兜底；产物即票 08 协议的第一个资源包。
 - `open` [04-wgpu渲染管线与原生触控视图](./issues/04-wgpu渲染管线与原生触控视图.md) (`feature`, blocked by `01, 02, 03, 13`) — `aao-render` + Expo Native Module：`SurfaceView`/`MTKView` 120Hz `wgpu` 渲染、WGSL 滑条带体、原生多点触控直传与手机/平板自适应投影；**首日消费真实皮肤图集与判定位图**。
 
 ### M1 — 核心判定、校准、练习与本地成绩
@@ -27,7 +29,7 @@
 - `open` [07-原创默认资源包与本地成绩存档](./issues/07-原创默认资源包与本地成绩存档.md) (`feature`, blocked by `04, 05, 13`) — 本地成绩数据库、结算页与 FAST/SLOW 统计；原创默认包降为**发布前 backlog**（`pack.json` 布局已移交票 13），不再阻塞里程碑。
 
 ### M2 — 资源来源与 Bestdori 曲库
-- `open` [08-外部资源来源协议与皮肤包管理](./issues/08-外部资源来源协议与皮肤包管理.md) (`feature`, blocked by `04, 13`) — 6 类 `manifest.json` 网址拉取、SHA-256 校验、本地 `.zip` 导入、分类切换与缺件兜底；内置只读来源薄片已由票 13 先行落地，本票只补网络与导入两条来源。
+- `open` [08-外部资源来源协议与皮肤包管理](./issues/08-外部资源来源协议与皮肤包管理.md) (`feature`, blocked by `04, 13`) — 按 6 个 pack 单元定义的 `manifest.json` 网址拉取、SHA-256 校验、本地 `.zip` 导入、分类激活与缺件兜底；内置只读来源薄片已由票 13 先行落地，本票只补网络与导入两条来源。
 - `open` [09-Bestdori曲库接入与离线缓存曲库](./issues/09-Bestdori曲库接入与离线缓存曲库.md) (`feature`, blocked by `01, 07`) — 复用 AAO Editor 协议层（原生 fetch 无 CORS），官方谱/社区谱搜索试玩 + 离线缓存曲库（统一 SHA-256 `BlobStore`）、收藏夹、缓存管理与横屏双栏 UI。
 
 ### M3 — 跨端生态联动
