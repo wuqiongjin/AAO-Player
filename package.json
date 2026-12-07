@@ -10,6 +10,7 @@
     "prebuild:android": "expo prebuild --platform android --no-install",
     "prebuild:ios": "expo prebuild --platform ios --no-install",
     "android:build": "bash scripts/build/build-android.sh",
+    "apk:assets": "node scripts/dev/build-android-with-assets.mjs",
     "rust:test": "cargo test --manifest-path engine/Cargo.toml --workspace",
     "rust:android": "bash scripts/build/build-rust-android.sh",
     "rust:ios": "bash scripts/build/build-rust-ios.sh",
