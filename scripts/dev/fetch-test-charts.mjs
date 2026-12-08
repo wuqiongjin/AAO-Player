@@ -6,7 +6,8 @@
  *   覆盖密集单键/方向键/滑条/SP/变速折返，除越界轨外全覆盖）；
  * - 官谱对照：曲目 1 Expert（与 `.local-assets/test-media/bgm/bgm001.mp3` 配套）。
  *
- * 输出全部落在 `.local-assets/test-media/`（gitignore，仅 Debug 嵌入，Release 闸门拦死）。
+ * 输出全部落在 `.local-assets/test-media/`（gitignore；仅 Debug 或 `AAO_EMBED_ASSETS=1` 时嵌入，
+ * 未开该开关的正式 Release 由 `check-bundled-assets` 闸门拦死）。
  *
  * 用法：
  *   node scripts/dev/fetch-test-charts.mjs [--force]

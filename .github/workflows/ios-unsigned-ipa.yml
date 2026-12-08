@@ -1,8 +1,9 @@
 name: iOS Unsigned IPA
 
 # GitHub 镜像仓负责 macOS 无证书未签名 IPA 构建；
-# dev push（由 CNB 快检后单向同步）也跑未签名 IPA，提供 iOS 侧回归反馈；
-# v* tag push 时把 IPA 发布为 GitHub Release 资产，作为正式来源之一。
+# dev / main push 也跑未签名 IPA，提供 iOS 侧回归反馈：一律 Release 配置（内嵌 main.jsbundle，
+# 免 Metro 可侧载）+ AAO_EMBED_ASSETS=1 内置开发期真实素材，与 Android 验收包口径一致；
+# v* tag push 时把 IPA 发布为 GitHub Release 资产（Release 配置，零内置版权素材）。
 
 on:
   push:
@@ -62,10 +63,10 @@ jobs:
             node scripts/assets-sync.mjs
             node scripts/dev/materialize-packs.mjs
             node scripts/dev/fetch-test-bgm.mjs
-            echo 'AAO_XCODE_CONFIG=Debug' >> "$GITHUB_ENV"
-          else
-            echo 'AAO_XCODE_CONFIG=Release' >> "$GITHUB_ENV"
+            node scripts/dev/fetch-test-charts.mjs
+            echo 'AAO_EMBED_ASSETS=1' >> "$GITHUB_ENV"
           fi
+          echo 'AAO_XCODE_CONFIG=Release' >> "$GITHUB_ENV"
 
       - name: Expo Prebuild (iOS)
         run: npx expo prebuild --platform ios --no-install
@@ -88,6 +89,7 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             DEVELOPMENT_TEAM="" \
+            AAO_EMBED_ASSETS="${AAO_EMBED_ASSETS:-0}" \
             build
 
       - name: Package and verify unsigned IPA
@@ -97,6 +99,11 @@ jobs:
           test -d "$APP_PATH"
           test -f "$APP_PATH/Info.plist"
           test -f "$APP_PATH/AAOPlayer"
+          test -f "$APP_PATH/main.jsbundle"
+          test ! -f "$APP_PATH/ip.txt"
+          if [ "${AAO_EMBED_ASSETS:-0}" = "1" ]; then
+            test -d "$APP_PATH/aao-packs/test-media"
+          fi
 
           rm -rf build/ipa-stage dist
           mkdir -p build/ipa-stage/Payload dist

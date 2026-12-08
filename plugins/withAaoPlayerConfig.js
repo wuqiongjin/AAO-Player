@@ -7,8 +7,9 @@ const { withAndroidManifest, withAppBuildGradle, withInfoPlist, withXcodeProject
  * 2. Configures Android release signing: uses `AAO_RELEASE_STORE_FILE` env keystore when
  *    provided in CI, and falls back to the debug signing config in M0 so Release APKs
  *    produced without formal release credentials remain directly installable on device.
- * 3. Embeds `.local-assets/test-media` (Bestdori test BGM for ticket 03 smoke tests) under
- *    `aao-packs/test-media` in Debug builds only; Release builds never include it.
+ * 3. Embeds `.local-assets/test-media` (Bestdori test BGM / charts for tickets 03/04) under
+ *    `aao-packs/test-media` in Debug builds or when `AAO_EMBED_ASSETS=1`; release builds
+ *    without that switch never include it and are rejected by `check-bundled-assets`.
  */
 function withSensorLandscape(config) {
   return withAndroidManifest(config, (mod) => {
@@ -95,7 +96,7 @@ function withBundledPackBuildPhase(config) {
       '    mkdir -p "$(dirname "${DEST_DIR}")"',
       '    cp -R "${SRC_DIR}" "${DEST_DIR}"',
       '    TEST_SRC="${ROOT_DIR}/.local-assets/test-media"',
-      '    if [ "${CONFIGURATION:-}" = "Debug" ] && [ -d "${TEST_SRC}" ]; then',
+      '    if { [ "${CONFIGURATION:-}" = "Debug" ] || [ "${AAO_EMBED_ASSETS:-0}" = "1" ]; } && [ -d "${TEST_SRC}" ]; then',
       '      cp -R "${TEST_SRC}" "${DEST_DIR}/test-media"',
       '      TEST_KB=$(du -sk "${TEST_SRC}" | cut -f1)',
       '      echo "+test-media-${TEST_KB}" >> "${DEST_DIR}/_bundle-version.txt"',
