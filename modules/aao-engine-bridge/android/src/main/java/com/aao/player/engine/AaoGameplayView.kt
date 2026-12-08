@@ -3,6 +3,8 @@ package com.aao.player.engine
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.graphics.Color
+import android.graphics.Rect
 import android.os.Build
 import android.view.Choreographer
 import android.view.MotionEvent
@@ -10,8 +12,9 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.WindowManager
-import android.widget.FrameLayout
+import android.widget.LinearLayout
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import expo.modules.kotlin.AppContext
@@ -35,18 +38,38 @@ class AaoGameplayView(
 
   val onLifecycleEvent by EventDispatcher()
 
+  // Ensure Android requestLayout()/forceLayout() propagates measure & layout to the child SurfaceView
+  // under React Native Fabric / ExpoView (ExpoView defaults this to false).
+  override val shouldUseAndroidLayout: Boolean = true
+
   private var vsyncActive = false
   private var surfaceAttached = false
+  private val rehideSystemBarsRunnable = Runnable {
+    if (isAttachedToWindow) {
+      setImmersiveSystemBars(hidden = true)
+    }
+  }
 
   private val surfaceView = object : SurfaceView(context) {
     override fun onTouchEvent(event: MotionEvent): Boolean {
       dispatchRawMultiTouch(event)
       return true
     }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+      super.onLayout(changed, left, top, right, bottom)
+      if (changed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val w = (right - left).coerceAtLeast(0)
+        val h = (bottom - top).coerceAtLeast(0)
+        if (w > 0 && h > 0) {
+          systemGestureExclusionRects = listOf(Rect(0, 0, w, h))
+        }
+      }
+    }
   }
 
   init {
-    surfaceView.layoutParams = FrameLayout.LayoutParams(
+    surfaceView.layoutParams = LinearLayout.LayoutParams(
       LayoutParams.MATCH_PARENT,
       LayoutParams.MATCH_PARENT,
     )
@@ -63,7 +86,14 @@ class AaoGameplayView(
         cutout.right.toFloat(),
         cutout.bottom.toFloat(),
       )
-      insets
+      if (
+        insets.isVisible(WindowInsetsCompat.Type.statusBars()) ||
+        insets.isVisible(WindowInsetsCompat.Type.navigationBars())
+      ) {
+        removeCallbacks(rehideSystemBarsRunnable)
+        postDelayed(rehideSystemBarsRunnable, 1200L)
+      }
+      WindowInsetsCompat.CONSUMED
     }
   }
 
@@ -84,7 +114,21 @@ class AaoGameplayView(
     ViewCompat.requestApplyInsets(this)
   }
 
+  override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+    super.onWindowFocusChanged(hasWindowFocus)
+    if (hasWindowFocus) {
+      setImmersiveSystemBars(hidden = true)
+      requestHighestDisplayRefreshRate()
+      surfaceView.holder.surface?.let { surface ->
+        if (surface.isValid) {
+          requestSurfaceFrameRate(surface)
+        }
+      }
+    }
+  }
+
   override fun onDetachedFromWindow() {
+    removeCallbacks(rehideSystemBarsRunnable)
     stopVsync()
     if (surfaceAttached) {
       AaoEngineNative.nativeRenderDetachSurface()
@@ -102,17 +146,19 @@ class AaoGameplayView(
     val h = surfaceView.height.coerceAtLeast(1)
     if (AaoEngineNative.nativeRenderAttachSurface(surface, w, h) == 0) {
       surfaceAttached = true
+      requestSurfaceFrameRate(surface)
       startVsync()
     }
   }
 
   override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
     if (width <= 0 || height <= 0) return
+    val surface = holder.surface ?: return
+    requestSurfaceFrameRate(surface)
     if (!surfaceAttached) {
-      val surface = holder.surface ?: return
-      requestSurfaceFrameRate(surface)
       if (AaoEngineNative.nativeRenderAttachSurface(surface, width, height) == 0) {
         surfaceAttached = true
+        requestSurfaceFrameRate(surface)
         startVsync()
       }
     } else {
@@ -244,13 +290,13 @@ class AaoGameplayView(
       try {
         surface.setFrameRate(
           120f,
-          Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+          Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
           Surface.CHANGE_FRAME_RATE_ALWAYS,
         )
       } catch (_: Throwable) {}
     } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
       try {
-        surface.setFrameRate(120f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+        surface.setFrameRate(120f, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
       } catch (_: Throwable) {}
     }
   }
@@ -266,16 +312,44 @@ class AaoGameplayView(
     } ?: return
     val bestMode = display.supportedModes.maxByOrNull { it.refreshRate } ?: return
     val params = window.attributes
+    var changed = false
     if (params.preferredDisplayModeId != bestMode.modeId) {
       params.preferredDisplayModeId = bestMode.modeId
+      changed = true
+    }
+    if (params.preferredRefreshRate != bestMode.refreshRate) {
+      params.preferredRefreshRate = bestMode.refreshRate
+      changed = true
+    }
+    if (changed) {
       window.attributes = params
     }
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
   }
 
+  @Suppress("DEPRECATION")
   private fun setImmersiveSystemBars(hidden: Boolean) {
     val activity = findActivity(context) ?: return
     val window = activity.window ?: return
+    WindowCompat.setDecorFitsSystemWindows(window, false)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      val attrs = window.attributes
+      val targetCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+      } else {
+        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+      }
+      if (attrs.layoutInDisplayCutoutMode != targetCutoutMode) {
+        attrs.layoutInDisplayCutoutMode = targetCutoutMode
+        window.attributes = attrs
+      }
+    }
+    window.statusBarColor = Color.TRANSPARENT
+    window.navigationBarColor = Color.TRANSPARENT
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      window.isStatusBarContrastEnforced = false
+      window.isNavigationBarContrastEnforced = false
+    }
     val controller = WindowInsetsControllerCompat(window, window.decorView)
     if (hidden) {
       controller.systemBarsBehavior =

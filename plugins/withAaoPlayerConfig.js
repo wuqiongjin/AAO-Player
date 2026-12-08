@@ -15,6 +15,9 @@ function withSensorLandscape(config) {
     const manifest = mod.modResults;
     const applications = manifest.manifest.application ?? [];
     for (const app of applications) {
+      app.$ = app.$ ?? {};
+      app.$['android:appCategory'] = 'game';
+      app.$['tools:targetApi'] = 'o';
       const activities = app.activity ?? [];
       for (const activity of activities) {
         if (activity.$?.['android:name'] === '.MainActivity') {

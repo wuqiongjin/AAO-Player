@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -85,7 +85,7 @@ export default function GameplayScreen() {
       if (!mountedRef.current) return;
 
       if (!chartOk) {
-        setStatusMessage(`谱面加载失败（确认已运行 fetch-test-charts 并构建 Debug 包）：${spec.chartRel}`);
+        setStatusMessage(`谱面加载失败（确认已运行 fetch-test-charts 并使用 npm run apk:assets 或 Debug 包）：${spec.chartRel}`);
         return;
       }
       if (!(duration > 0)) {
@@ -232,14 +232,22 @@ export default function GameplayScreen() {
           onPress={handleOpenPause}
           style={[
             styles.pauseHitbox,
-            { top: insets.top + 8, right: insets.right + 10 },
+            { top: Math.max(4, insets.top + 4), right: insets.right + 8 },
           ]}
           accessibilityLabel="暂停与 M0 参数调试"
         />
       ) : null}
 
-      {/* 离散暂停 / M0 真机验收调参面板 */}
-      {menuOpen ? (
+      {/* 离散暂停 / M0 真机验收调参面板：置于 Modal 独立 Window，避免被 Android SurfaceView 透明洞裁掉 */}
+      <Modal
+        visible={menuOpen}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        navigationBarTranslucent
+        supportedOrientations={['landscape']}
+        onRequestClose={handleResume}
+      >
         <View style={styles.overlayBackdrop}>
           <View style={styles.overlayCard}>
             <View style={styles.overlayHeader}>
@@ -375,7 +383,7 @@ export default function GameplayScreen() {
             </ScrollView>
           </View>
         </View>
-      ) : null}
+      </Modal>
     </View>
   );
 }
@@ -387,10 +395,10 @@ const styles = StyleSheet.create({
   },
   pauseHitbox: {
     position: 'absolute',
-    top: 8,
-    right: 12,
-    width: 64,
-    height: 64,
+    top: 4,
+    right: 8,
+    width: 48,
+    height: 48,
     alignItems: 'center',
     justifyContent: 'center',
   },

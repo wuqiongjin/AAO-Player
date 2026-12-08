@@ -433,10 +433,19 @@ fn gameplay_thread_main(
 
                 match surf.surface.get_current_texture() {
                     CurrentSurfaceTexture::Success(frame) => {
-                        present_surface_frame(ctx, surf, frame, config, &band_verts, &scene);
+                        if frame.texture.width() == surf.width && frame.texture.height() == surf.height {
+                            present_surface_frame(ctx, surf, frame, config, &band_verts, &scene);
+                        } else {
+                            drop(frame);
+                            surf.format = ctx.configure_surface(&surf.surface, surf.width, surf.height);
+                        }
                     }
                     CurrentSurfaceTexture::Suboptimal(frame) => {
-                        present_surface_frame(ctx, surf, frame, config, &band_verts, &scene);
+                        if frame.texture.width() == surf.width && frame.texture.height() == surf.height {
+                            present_surface_frame(ctx, surf, frame, config, &band_verts, &scene);
+                        } else {
+                            drop(frame);
+                        }
                         surf.format = ctx.configure_surface(&surf.surface, surf.width, surf.height);
                     }
                     CurrentSurfaceTexture::Lost | CurrentSurfaceTexture::Outdated => {

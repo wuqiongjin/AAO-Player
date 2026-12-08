@@ -62,9 +62,10 @@ def debugBuildRequested = gradle.startParameter.taskNames.any { it.toLowerCase()
 def releaseBuildRequested = gradle.startParameter.taskNames.any { it.toLowerCase().contains("release") }
 def forceEmbedBundledPacks = (System.getenv("AAO_EMBED_ASSETS") ?: "0") == "1"
 def embedBundledPacks = forceEmbedBundledPacks || (debugBuildRequested && bundledPacksDir.exists())
-// 开发期真机验收测试媒体（Bestdori BGM，票 03）只进 Debug，即使 AAO_EMBED_ASSETS=1 也不进 Release。
+// 开发期真机验收测试媒体（Bestdori BGM / 谱面，票 03/04）在 Debug 或显式开启 AAO_EMBED_ASSETS=1 时嵌入；
+// 正式 Release（未设 AAO_EMBED_ASSETS=1）绝不嵌入，且受 check-bundled-assets 闸门拦截。
 def bundledTestMediaDir = new File(repoRootDir, ".local-assets/test-media")
-def embedTestMedia = !releaseBuildRequested && debugBuildRequested && bundledTestMediaDir.exists()
+def embedTestMedia = (forceEmbedBundledPacks || (!releaseBuildRequested && debugBuildRequested)) && bundledTestMediaDir.exists()
 
 android {
   sourceSets {

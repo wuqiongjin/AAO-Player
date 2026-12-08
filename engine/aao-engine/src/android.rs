@@ -252,15 +252,20 @@ pub extern "system" fn Java_com_aao_player_engine_AaoEngineNative_nativeRenderSe
             return;
         };
         let cls = <&JClass<'_>>::from(cls_global.as_obj());
-        let _ = env.call_static_method(
-            cls,
-            "onNativeLifecycleEvent",
-            "(ILjava/lang/String;)V",
-            &[
-                jni::objects::JValue::Int(i32::from(code)),
-                jni::objects::JValue::Object(&jdetail),
-            ],
-        );
+        if env
+            .call_static_method(
+                cls,
+                "onNativeLifecycleEvent",
+                "(ILjava/lang/String;)V",
+                &[
+                    jni::objects::JValue::Int(i32::from(code)),
+                    jni::objects::JValue::Object(&jdetail),
+                ],
+            )
+            .is_err()
+        {
+            let _ = env.exception_clear();
+        }
     });
     if crate::render_ffi::start_session_with_listener(listener).is_ok() {
         0
