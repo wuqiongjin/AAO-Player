@@ -4,40 +4,156 @@ use aao_chart::{
     CompileOptions, TimeScaleKeyframe, TimeScaleTimeline, compile_chart, parse_chart_json,
 };
 use aao_render::{
-    BandBuilderScratch, BandPoint, FieldMetrics, RenderConfig, approach_a, approach_seconds,
-    build_slide_band_vertices, split_band_at_folds,
+    BandBuilderScratch, BandPoint, FieldMetrics, RenderConfig, StageTier, approach_a,
+    approach_seconds, build_slide_band_vertices, split_band_at_folds,
 };
 
+/// Calibrated official layout (see `docs/research/official-stage-geometry.md` §1):
+/// tablet `0.758 H / 11.56% W`, phone `0.777 H / 8.72% W`, split at `W / H = 1.75`.
 #[test]
-fn phone_20_9_and_tablet_4_3_and_3_2_fit_all_seven_lanes_and_field_within_viewport() {
+fn calibrated_tiers_place_judgement_line_and_lane_width() {
     let cfg = RenderConfig::default();
 
-    let phone = FieldMetrics::compute(2400, 1080, cfg);
-    let (pl, pr) = phone.track_bounds_at_judgement();
-    assert!(pl > 0.0 && pr < 2400.0, "phone track overflow: {pl}..{pr}");
-    assert!((phone.lane_height - 0.82 * 1080.0).abs() < 1e-3);
-    assert!((phone.scale_x - 1080.0 / 750.0).abs() < 1e-5);
+    // iPad Pro 11" native: measured line 0.7578 H, lane 276.1 px (11.56% W).
+    let ipad11 = FieldMetrics::compute(2388, 1668, cfg);
+    assert_eq!(ipad11.tier, StageTier::Tablet);
+    assert!((ipad11.lane_height / 1668.0 - 0.758).abs() < 1e-5);
+    // Measured 1263.9 native px; the model lands within 1 px.
+    assert!((ipad11.lane_height - 1264.34).abs() < 0.5);
+    assert!((ipad11.lane_width / 2388.0 - 0.1156).abs() < 1e-3);
 
-    let ipad = FieldMetrics::compute(2048, 1536, cfg);
-    let (tl, tr) = ipad.track_bounds_at_judgement();
-    let field = ipad.field_image_rect();
-    assert!(tl > 0.0 && tr < 2048.0, "4:3 tablet track overflow: {tl}..{tr}");
-    assert!(field.x >= 0.0 && field.right() <= 2048.0, "4:3 field overflow: {field:?}");
-    assert!((ipad.lane_height - 0.82 * 1536.0).abs() < 1e-3);
-    assert!((ipad.scale_x - 2048.0 / 1334.0).abs() < 1e-5);
+    // 4:3 tablet: same tier, same ratios.
+    let ipad43 = FieldMetrics::compute(2048, 1536, cfg);
+    assert_eq!(ipad43.tier, StageTier::Tablet);
+    assert!((ipad43.lane_height - 0.758 * 1536.0).abs() < 1e-3);
+    assert!((ipad43.lane_width / 2048.0 - 0.1156).abs() < 1e-3);
 
+    // 3:2 tablet.
     let tab32 = FieldMetrics::compute(2160, 1440, cfg);
-    let (l32, r32) = tab32.track_bounds_at_judgement();
-    assert!(l32 > 0.0 && r32 < 2160.0);
-    assert!((tab32.lane_height - 0.82 * 1440.0).abs() < 1e-3);
+    assert_eq!(tab32.tier, StageTier::Tablet);
+    assert!((tab32.lane_height - 0.758 * 1440.0).abs() < 1e-3);
 
-    let phone_bg = phone.background_cover_rect(2048, 1024);
-    assert!(phone_bg.x <= 0.0 && phone_bg.right() >= 2400.0);
-    assert!(phone_bg.y <= 0.0 && phone_bg.bottom() >= 1080.0);
+    // 20:9 phone: measured 0.777 H / 8.72% W.
+    let phone = FieldMetrics::compute(2400, 1080, cfg);
+    assert_eq!(phone.tier, StageTier::Phone);
+    assert!((phone.lane_height - 0.777 * 1080.0).abs() < 1e-3);
+    assert!((phone.lane_width / 2400.0 - 0.0872).abs() < 1e-3);
 
-    let ipad_bg = ipad.background_cover_rect(2048, 1024);
-    assert!(ipad_bg.x <= 0.0 && ipad_bg.right() >= 2048.0);
-    assert!(ipad_bg.y <= 0.0 && ipad_bg.bottom() >= 1536.0);
+    // 19.5:9 phone (iPhone 14 Pro native): measured 0.7698 H / 8.61% W.
+    let iphone = FieldMetrics::compute(2556, 1179, cfg);
+    assert_eq!(iphone.tier, StageTier::Phone);
+    assert!((iphone.lane_height / 1179.0 - 0.777).abs() < 1e-3);
+    assert!((iphone.lane_width / 2556.0 - 0.0872).abs() < 1e-3);
+
+    // Tier boundary is hard: 1.74 -> tablet, 1.76 -> phone.
+    assert_eq!(FieldMetrics::compute(1740, 1000, cfg).tier, StageTier::Tablet);
+    assert_eq!(FieldMetrics::compute(1760, 1000, cfg).tier, StageTier::Phone);
+}
+
+#[test]
+fn tracks_and_field_stay_inside_viewport_on_phone_and_tablet() {
+    let cfg = RenderConfig::default();
+
+    for (w, h) in [(2400u32, 1080u32), (2556, 1179), (2048, 1536), (2160, 1440), (2388, 1668)] {
+        let m = FieldMetrics::compute(w, h, cfg);
+        let (l, r) = m.track_bounds_at_judgement();
+        assert!(l > 0.0 && r < w as f32, "{w}x{h} track overflow: {l}..{r}");
+        let field = m.field_image_rect();
+        assert!(
+            field.x >= -1.0 && field.right() <= w as f32 + 1.0,
+            "{w}x{h} field overflow: {field:?}"
+        );
+        assert!(field.y >= -1.0, "{w}x{h} field apex leaves the viewport: {field:?}");
+        assert!(
+            (field.h / field.w - 610.0 / 1160.0).abs() < 1e-4,
+            "{w}x{h} field aspect drifted from the native 1160x610"
+        );
+        let line = m.play_line_rect();
+        assert!(line.w > 0.0 && line.h > 0.0, "{w}x{h} play line degenerate: {line:?}");
+
+        let bg = m.background_cover_rect(2048, 1024);
+        assert!(bg.x <= 0.0 && bg.right() >= w as f32, "{w}x{h} bg uncovered horizontally");
+        assert!(bg.y <= 0.0 && bg.bottom() >= h as f32, "{w}x{h} bg uncovered vertically");
+    }
+}
+
+/// The field image has the 7-lane dividers baked in, so its height must follow the texture aspect
+/// and never the judgement line position.
+#[test]
+fn field_image_keeps_texture_aspect_and_never_shears_with_the_line() {
+    let cfg = RenderConfig::default();
+    let ipad = FieldMetrics::compute(2388, 1668, cfg);
+    let native = ipad.field_image_rect_for(1160, 610);
+    assert!((native.h / native.w - 610.0 / 1160.0).abs() < 1e-4);
+    assert!((native.bottom() - ipad.lane_height).abs() < 1e-3, "field bottom must pin to line");
+    // The image is `1160` wide over a `7 × 154` lane span; anything else puts the baked dividers
+    // off the rendered note paths. Must hold on both tiers.
+    for m in [ipad, FieldMetrics::compute(2400, 1080, cfg), FieldMetrics::compute(2160, 1440, cfg)] {
+        let rect = m.field_image_rect_for(1160, 610);
+        let lane_span = 7.0 * m.lane_width;
+        assert!(
+            (rect.w / lane_span - 1160.0 / 1078.0).abs() < 1e-4,
+            "field/lane span mismatch on {:?}: {} vs {}",
+            m.tier,
+            rect.w,
+            lane_span * 1160.0 / 1078.0
+        );
+    }
+
+    // Same width, different judgement line depth -> same size, only translated.
+    let moved = FieldMetrics::compute(
+        2388,
+        1668,
+        RenderConfig { judgement_line_y: Some(0.70), ..RenderConfig::default() },
+    );
+    let moved_rect = moved.field_image_rect_for(1160, 610);
+    assert!((moved_rect.w - native.w).abs() < 1e-3);
+    assert!((moved_rect.h - native.h).abs() < 1e-3);
+    assert!((native.bottom() - moved_rect.bottom() - (ipad.lane_height - moved.lane_height)).abs() < 1e-3);
+
+    // Aspect comes from the texture, not from the constant: 1 of the 33 official skins is 608 tall.
+    let variant = ipad.field_image_rect_for(1160, 608);
+    assert!((variant.h / variant.w - 608.0 / 1160.0).abs() < 1e-4);
+    assert!((variant.h - native.h).abs() > 1.0, "608-tall skin must not reuse the 610 constant");
+
+    // Play line height follows its own texture aspect.
+    let tall = ipad.play_line_rect_for(1800, 186);
+    let short = ipad.play_line_rect_for(1800, 18);
+    assert!((tall.h / short.h - 186.0 / 18.0).abs() < 1e-2);
+    assert!((tall.w - short.w).abs() < 1e-3);
+}
+
+/// Slider extremes must keep the field image glued to the lane span and the judgement line; the
+/// image is allowed to run past the viewport edges (widened lanes make that unavoidable), and its
+/// apex may clip when the line is pulled near the top.
+#[test]
+fn slider_extremes_keep_field_glued_to_lanes_and_line() {
+    let cfg = RenderConfig::default();
+    for (w, h) in [(2400u32, 1080u32), (2048, 1536), (2160, 1440), (2388, 1668)] {
+        for line_y in [0.65f32, 0.90] {
+            for lw in [0.85f32, 1.25] {
+                let m = FieldMetrics::compute(
+                    w,
+                    h,
+                    RenderConfig {
+                        judgement_line_y: Some(line_y),
+                        lane_width_scale: lw,
+                        ..cfg
+                    },
+                );
+                let f = m.field_image_rect();
+                assert!(
+                    (f.w / (7.0 * m.lane_width) - 1160.0 / 1078.0).abs() < 1e-4,
+                    "{w}x{h} L{line_y} W{lw} field/lane span desync"
+                );
+                assert!((f.bottom() - m.lane_height).abs() < 1e-3);
+                assert!(
+                    (f.x + f.w * 0.5 - m.center_x).abs() < 1e-3,
+                    "{w}x{h} L{line_y} W{lw} field not centered"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -48,7 +164,7 @@ fn dynamic_params_and_mirror_and_collinearity_hold() {
         1080,
         RenderConfig {
             lane_width_scale: 1.2,
-            judgement_line_y_offset: 0.05,
+            judgement_line_y: Some(0.87),
             note_size: 1.3,
             mirror: true,
             ..RenderConfig::default()
@@ -76,6 +192,58 @@ fn dynamic_params_and_mirror_and_collinearity_hold() {
     let slope_mid = (ipad.lane_center_x(1.0, 0.5) - ipad.center_x) / ipad.field_y(0.5);
     let slope_end = (ipad.lane_center_x(1.0, 1.0) - ipad.center_x) / ipad.field_y(1.0);
     assert!((slope_mid - slope_end).abs() < 1e-5);
+}
+
+/// The judgement-line override is absolute (`y / H`) and applies identically on both tiers;
+/// out-of-range or non-finite values fall back instead of producing a broken stage.
+#[test]
+fn judgement_line_override_is_absolute_and_clamped() {
+    let at = |w, h, y| FieldMetrics::compute(w, h, RenderConfig { judgement_line_y: y, ..Default::default() });
+
+    let phone = at(2400, 1080, Some(0.70));
+    let ipad = at(2048, 1536, Some(0.70));
+    assert!((phone.lane_height / 1080.0 - 0.70).abs() < 1e-5);
+    assert!((ipad.lane_height / 1536.0 - 0.70).abs() < 1e-5);
+
+    assert!((at(2400, 1080, Some(0.99)).judgement_line_ratio - 0.90).abs() < 1e-5);
+    assert!((at(2400, 1080, Some(0.10)).judgement_line_ratio - 0.65).abs() < 1e-5);
+    assert!((at(2400, 1080, Some(f32::NAN)).judgement_line_ratio - 0.777).abs() < 1e-5);
+    assert!((at(2400, 1080, None).judgement_line_ratio - 0.777).abs() < 1e-5);
+
+    let wide = FieldMetrics::compute(
+        2400,
+        1080,
+        RenderConfig { lane_width_scale: 3.0, ..Default::default() },
+    );
+    assert!((wide.lane_width_scale - 1.25).abs() < 1e-6);
+    let narrow = FieldMetrics::compute(
+        2400,
+        1080,
+        RenderConfig { lane_width_scale: 0.1, ..Default::default() },
+    );
+    assert!((narrow.lane_width_scale - 0.85).abs() < 1e-6);
+}
+
+/// Rendering and touch hit-testing share one `lane_width`, so the tunable lane width can never
+/// desync the drawn lanes from the lanes a finger actually hits.
+#[test]
+fn lane_width_scale_keeps_touch_mapping_in_sync() {
+    let cfg = RenderConfig::default();
+    let base = FieldMetrics::compute(2400, 1080, cfg);
+    let wide = FieldMetrics::compute(
+        2400,
+        1080,
+        RenderConfig { lane_width_scale: 1.25, ..cfg },
+    );
+
+    let x_outer = base.lane_center_x(6.0, 1.0);
+    assert_eq!(base.visual_lane_at_x_px(x_outer), Some(6));
+    assert_eq!(wide.visual_lane_at_x_px(x_outer), Some(5));
+
+    // Outer boundary still resolves to the last lane on both.
+    let (l, r) = wide.track_bounds_at_judgement();
+    assert_eq!(wide.visual_lane_at_x_px(l + 1.0), Some(0));
+    assert_eq!(wide.visual_lane_at_x_px(r - 1.0), Some(6));
 }
 
 #[test]

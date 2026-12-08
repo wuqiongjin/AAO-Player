@@ -351,7 +351,7 @@ export default function GameplayScreen() {
 
               <View style={styles.row}>
                 <Text style={styles.rowLabel}>轨宽 {Math.round(config.laneWidthScale * 100)}%</Text>
-                {[0.8, 1.0, 1.2].map((lw) => (
+                {[0.85, 1.0, 1.15, 1.25].map((lw) => (
                   <Pressable
                     key={lw}
                     onPress={() => applyConfig({ laneWidthScale: lw })}
@@ -365,20 +365,40 @@ export default function GameplayScreen() {
                 ))}
 
                 <Text style={styles.rowLabel}>
-                  判定线纵移 {Math.round(config.judgementLineYOffset * 100)}%
+                  判定线{' '}
+                  {config.judgementLineY == null
+                    ? '自动'
+                    : `${Math.round(config.judgementLineY * 100)}%`}
                 </Text>
-                {[-0.06, 0.0, 0.06].map((off) => (
-                  <Pressable
-                    key={off}
-                    onPress={() => applyConfig({ judgementLineYOffset: off })}
-                    style={[
-                      styles.chip,
-                      Math.abs(config.judgementLineYOffset - off) < 0.005 && styles.chipActive,
-                    ]}
-                  >
-                    <Text style={styles.chipText}>{off === 0 ? '默认' : `${off > 0 ? '+' : ''}${Math.round(off * 100)}%`}</Text>
-                  </Pressable>
-                ))}
+                {[
+                  { label: '自动', value: null },
+                  { label: '70%', value: 0.7 },
+                  { label: '76%', value: 0.76 },
+                  { label: '78%', value: 0.78 },
+                  { label: '82%', value: 0.82 },
+                ].map((opt) => {
+                  const active =
+                    opt.value === null
+                      ? config.judgementLineY == null
+                      : config.judgementLineY != null &&
+                        Math.abs(config.judgementLineY - opt.value) < 0.005;
+                  return (
+                    <Pressable
+                      key={opt.label}
+                      onPress={() => applyConfig({ judgementLineY: opt.value })}
+                      style={[styles.chip, active && styles.chipActive]}
+                    >
+                      <Text style={styles.chipText}>{opt.label}</Text>
+                    </Pressable>
+                  );
+                })}
+
+                <Pressable
+                  onPress={() => applyConfig({ laneWidthScale: 1.0, judgementLineY: null })}
+                  style={styles.chip}
+                >
+                  <Text style={styles.chipText}>恢复官方默认</Text>
+                </Pressable>
               </View>
             </ScrollView>
           </View>

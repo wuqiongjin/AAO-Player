@@ -38,12 +38,13 @@ pub struct RenderConfig {
     /// Note scale factor (0.5..=2.0, default 1.0).
     #[serde(default = "default_note_size")]
     pub note_size: f32,
-    /// Horizontal lane-width scale (0.5..=1.5, default 1.0).
+    /// Horizontal lane-width multiplier over the calibrated tier constant (0.85..=1.25, default 1.0).
     #[serde(default = "default_lane_width_scale")]
     pub lane_width_scale: f32,
-    /// Vertical judgement-line offset as fraction of viewport height (-0.15..=0.15, default 0.0).
+    /// Absolute judgement-line depth (`y / H`, 0.65..=0.90). `None` keeps the calibrated tier default
+    /// (tablet `0.758`, phone `0.777`).
     #[serde(default)]
-    pub judgement_line_y_offset: f32,
+    pub judgement_line_y: Option<f32>,
     /// Mirror chart horizontally across center lane 3 (lanes 0..6 flip to 6..0).
     #[serde(default)]
     pub mirror: bool,
@@ -66,6 +67,13 @@ pub struct RenderConfig {
     #[serde(default = "default_true")]
     pub simultaneous_click_lines: bool,
 }
+
+/// Calibrated judgement-line range: narrower than the official uncertainty band on purpose, so the
+/// slider cannot be pushed into a state that looks more broken than the default.
+pub const JUDGEMENT_LINE_Y_MIN: f32 = 0.65;
+pub const JUDGEMENT_LINE_Y_MAX: f32 = 0.90;
+pub const LANE_WIDTH_SCALE_MIN: f32 = 0.85;
+pub const LANE_WIDTH_SCALE_MAX: f32 = 1.25;
 
 const fn default_note_speed() -> f32 {
     9.5
@@ -92,7 +100,7 @@ impl Default for RenderConfig {
             note_speed: default_note_speed(),
             note_size: default_note_size(),
             lane_width_scale: default_lane_width_scale(),
-            judgement_line_y_offset: 0.0,
+            judgement_line_y: None,
             mirror: false,
             auto_play: true,
             auto_key_sounds: true,
@@ -118,11 +126,14 @@ impl RenderConfig {
             note_size: clamp_finite(self.note_size, 0.5, 2.0, default_note_size()),
             lane_width_scale: clamp_finite(
                 self.lane_width_scale,
-                0.5,
-                1.5,
+                LANE_WIDTH_SCALE_MIN,
+                LANE_WIDTH_SCALE_MAX,
                 default_lane_width_scale(),
             ),
-            judgement_line_y_offset: clamp_finite(self.judgement_line_y_offset, -0.15, 0.15, 0.0),
+            judgement_line_y: self.judgement_line_y.and_then(|v| {
+                v.is_finite()
+                    .then(|| v.clamp(JUDGEMENT_LINE_Y_MIN, JUDGEMENT_LINE_Y_MAX))
+            }),
             mirror: self.mirror,
             auto_play: self.auto_play,
             auto_key_sounds: self.auto_key_sounds,

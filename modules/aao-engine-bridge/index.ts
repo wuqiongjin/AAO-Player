@@ -34,7 +34,8 @@ export interface RenderConfig {
   noteSpeed: number;
   noteSize: number;
   laneWidthScale: number;
-  judgementLineYOffset: number;
+  /** Absolute judgement-line depth (`y / viewportHeight`); `null` keeps the calibrated tier default. */
+  judgementLineY: number | null;
   mirror: boolean;
   autoPlay: boolean;
   autoKeySounds: boolean;
@@ -48,7 +49,7 @@ export const DEFAULT_RENDER_CONFIG: RenderConfig = {
   noteSpeed: 9.5,
   noteSize: 1.0,
   laneWidthScale: 1.0,
-  judgementLineYOffset: 0.0,
+  judgementLineY: null,
   mirror: false,
   autoPlay: true,
   autoKeySounds: true,

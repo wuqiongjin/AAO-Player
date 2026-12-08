@@ -1,13 +1,15 @@
-//! Phone (20:9) and tablet (4:3 / 3:2) adaptive stage projection and BanG Dream approach model.
+//! Phone (19.5:9 / 20:9) and tablet (4:3 / 3:2) adaptive stage projection and BanG Dream approach model.
 //!
-//! Aligned with AAO Editor `simGeometry.ts` and ADR-0001 / Ticket 04 Q1 decisions:
+//! Aligned with the calibrated official layout (see `docs/research/official-stage-geometry.md`)
+//! and superseding the old `0.82 H` heuristic from Ticket 04 Q1:
 //! - Background fills the entire viewport via `cover` (zero black bars).
-//! - Core 7-lane track centers on the `1334 x 750` design surface with horizontal scale
-//!   `scale_x = min(H / 750, W / 1334)` so 20:9 phones scale by height while 4:3 / 3:2 tablets
-//!   automatically fit all 7 lanes and `fieldImage` inside viewport width.
-//! - Vertical judgement line keeps full-height depth `lane_height = (0.82 + y_offset) * H`,
-//!   preserving exact collinearity with the vanishing point `(center_x, 0)` so `bg_line_rhythm.png`
-//!   lane lines align with notes at every approach value `A`.
+//! - Official ships **two layouts**; the tier is chosen by `W / H` at `1.75`:
+//!   tablet `line_y = 0.758 H`, `lane_w = 11.56% W`; phone `line_y = 0.777 H`, `lane_w = 8.72% W`.
+//!   The tablet lane ratio equals `154 / 1334`, i.e. the design surface laid out 1:1.
+//! - Lane lines still converge on the vanishing point `(center_x, 0)` so `bg_line_rhythm.png`
+//!   (which has the 7-lane dividers baked in) stays collinear with note paths at every approach `A`.
+//! - Field image height follows the texture's real aspect (`1160 x 610`), never the judgement line
+//!   position, so the baked lane lines never shear; play line height follows its own texture aspect.
 //! - Approach formula matches `sonolus-bandori-engine` piecewise duration and consumes
 //!   `TimeScaleTimeline`'s `visual_distance` from day 1.
 
@@ -16,14 +18,33 @@ use crate::config::RenderConfig;
 pub const DESIGN_W: f32 = 1334.0;
 pub const DESIGN_H: f32 = 750.0;
 pub const LANE_DESIGN_W: f32 = 154.0;
-pub const LANE_HEIGHT_RATIO: f32 = 0.82;
 pub const SIM_LANES: usize = 7;
 pub const SIM_CENTER_LANE: f32 = 3.0;
 
-pub const FIELD_IMAGE_W_RATIO: f32 = 0.875;
-pub const FIELD_IMAGE_H_FACTOR: f32 = 0.983;
-pub const PLAY_LINE_W_RATIO: f32 = 1.35;
-pub const PLAY_LINE_ASPECT: f32 = 38.0 / 1800.0;
+/// Aspect-ratio threshold splitting the two official layouts (`W / H`).
+pub const TIER_ASPECT_BREAK: f32 = 1.75;
+/// Judgement line depth as a fraction of viewport height.
+pub const LINE_RATIO_TABLET: f32 = 0.758;
+/// Phone tier is provisional (two samples, ±2%); see the research doc §4.
+pub const LINE_RATIO_PHONE: f32 = 0.777;
+/// Lane width as a fraction of viewport width.
+pub const LANE_RATIO_W_TABLET: f32 = LANE_DESIGN_W / DESIGN_W;
+/// Phone tier is provisional (two samples, ±2%); see the research doc §4.
+pub const LANE_RATIO_W_PHONE: f32 = 0.0872;
+
+/// Field image width in units of the 7-lane span (`1160 / (7 × 154)`).
+///
+/// Anchoring to the lane span rather than the design surface is what keeps the lane dividers baked
+/// into `bg_line_rhythm.png` exactly on top of the rendered note paths on **both** tiers: the phone
+/// tier narrows lanes below the design ratio, so a design-surface-relative field image would be ~6%
+/// too wide there. On tablets the two definitions coincide.
+pub const FIELD_IMAGE_LANE_SPAN: f32 = 1160.0 / (LANE_DESIGN_W * SIM_LANES as f32);
+/// `bg_line_rhythm.png` native aspect (`h / w`).
+pub const FIELD_IMAGE_ASPECT: f32 = 610.0 / 1160.0;
+/// Play line width in units of the 7-lane span (`1800 / (7 × 154)`).
+pub const PLAY_LINE_LANE_SPAN: f32 = 1800.0 / (LANE_DESIGN_W * SIM_LANES as f32);
+/// Fallback aspect (`h / w`) when the play line texture dimensions are unknown.
+pub const PLAY_LINE_ASPECT_FALLBACK: f32 = 38.0 / 1800.0;
 
 pub const SIM_NOTE_W_RATIO: f32 = 1.35;
 pub const NOTE_MAIN_DESIGN_W: f32 = 36.0;
@@ -68,19 +89,63 @@ impl ScreenRect {
     }
 }
 
+/// Texture height/width ratio, falling back when the texture dimensions are unknown.
+#[inline]
+fn texture_aspect(tex_w: u32, tex_h: u32, fallback: f32) -> f32 {
+    if tex_w > 0 && tex_h > 0 { tex_h as f32 / tex_w as f32 } else { fallback }
+}
+
+/// Official layout tier. The two tables must not be interpolated: no sample exists between them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StageTier {
+    Tablet,
+    Phone,
+}
+
+impl StageTier {
+    /// Picks the tier from the physical surface size (`W / H`).
+    #[inline]
+    pub fn from_size(surface_w: f32, surface_h: f32) -> Self {
+        let (w, h) = (surface_w.max(1.0), surface_h.max(1.0));
+        if w / h >= TIER_ASPECT_BREAK { Self::Phone } else { Self::Tablet }
+    }
+
+    /// Default judgement line depth (`y / H`).
+    #[inline]
+    pub const fn line_ratio(self) -> f32 {
+        match self {
+            Self::Tablet => LINE_RATIO_TABLET,
+            Self::Phone => LINE_RATIO_PHONE,
+        }
+    }
+
+    /// Lane width as a fraction of viewport width.
+    #[inline]
+    pub const fn lane_ratio_w(self) -> f32 {
+        match self {
+            Self::Tablet => LANE_RATIO_W_TABLET,
+            Self::Phone => LANE_RATIO_W_PHONE,
+        }
+    }
+}
+
 /// Pre-computed per-frame stage geometry in physical surface pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FieldMetrics {
     pub surface_w: f32,
     pub surface_h: f32,
+    /// Layout tier picked from `W / H`.
+    pub tier: StageTier,
     /// Horizontal design-surface scale `min(H/750, W/1334)`.
     pub scale_x: f32,
     /// Effective centered design surface width `1334 * scale_x`.
     pub design_w: f32,
-    /// Horizontal lane width at the judgement line (`154 * scale_x * lane_width_scale`).
+    /// Horizontal lane width at the judgement line (`tier.lane_ratio_w() * W * lane_width_scale`).
     pub lane_width: f32,
-    /// Judgement line Y in physical surface pixels (`(0.82 + y_offset) * H`).
+    /// Judgement line Y in physical surface pixels (`judgement_line_ratio * H`).
     pub lane_height: f32,
+    /// Effective judgement line depth (`lane_height / H`), after the absolute override.
+    pub judgement_line_ratio: f32,
     /// Horizontal vanishing-point center (`surface_w / 2`).
     pub center_x: f32,
     /// Lane-width scale from config.
@@ -98,15 +163,19 @@ impl FieldMetrics {
         let h = (surface_h.max(1)) as f32;
         let scale_x = (h / DESIGN_H).min(w / DESIGN_W);
         let design_w = DESIGN_W * scale_x;
-        let lane_width = LANE_DESIGN_W * scale_x * cfg.lane_width_scale;
-        let lane_height = (LANE_HEIGHT_RATIO + cfg.judgement_line_y_offset).clamp(0.45, 0.95) * h;
+        let tier = StageTier::from_size(w, h);
+        let lane_width = tier.lane_ratio_w() * w * cfg.lane_width_scale;
+        let judgement_line_ratio = cfg.judgement_line_y.unwrap_or_else(|| tier.line_ratio());
+        let lane_height = judgement_line_ratio * h;
         Self {
             surface_w: w,
             surface_h: h,
+            tier,
             scale_x,
             design_w,
             lane_width,
             lane_height,
+            judgement_line_ratio,
             center_x: w * 0.5,
             lane_width_scale: cfg.lane_width_scale,
             note_size: cfg.note_size,
@@ -167,17 +236,33 @@ impl FieldMetrics {
     }
 
     /// Field image (`bg_line_rhythm.png`) rect: centered horizontally, bottom pinned to judgement line.
-    pub fn field_image_rect(&self) -> ScreenRect {
-        let w = FIELD_IMAGE_W_RATIO * self.design_w * self.lane_width_scale;
-        let h = self.lane_height * FIELD_IMAGE_H_FACTOR;
+    ///
+    /// Height always follows the texture's own aspect so the lane dividers baked into the image stay
+    /// collinear with note paths; the judgement line never stretches it. Width follows the 7-lane
+    /// span, so widening lanes can legitimately push the image past the viewport edges, and pulling
+    /// the line up can clip the apex — both are harmless because the image converges to a point there.
+    pub fn field_image_rect_for(&self, tex_w: u32, tex_h: u32) -> ScreenRect {
+        let w = FIELD_IMAGE_LANE_SPAN * SIM_LANES as f32 * self.lane_width;
+        let h = (w * texture_aspect(tex_w, tex_h, FIELD_IMAGE_ASPECT)).max(1.0);
         ScreenRect::new(self.center_x - w * 0.5, self.lane_height - h, w, h)
     }
 
-    /// Judgement play line (`game_play_line.png`) rect: centered on `lane_height`.
-    pub fn play_line_rect(&self) -> ScreenRect {
-        let w = PLAY_LINE_W_RATIO * self.design_w * self.lane_width_scale;
-        let h = (w * PLAY_LINE_ASPECT).max(1.0);
+    /// Field image rect using the native `1160 x 610` aspect.
+    pub fn field_image_rect(&self) -> ScreenRect {
+        self.field_image_rect_for(0, 0)
+    }
+
+    /// Judgement play line (`game_play_line.png`) rect: centered on the judgement line, height from
+    /// the texture's real aspect (official skins range 18–186 px tall, so no constant can fit).
+    pub fn play_line_rect_for(&self, tex_w: u32, tex_h: u32) -> ScreenRect {
+        let w = PLAY_LINE_LANE_SPAN * SIM_LANES as f32 * self.lane_width;
+        let h = (w * texture_aspect(tex_w, tex_h, PLAY_LINE_ASPECT_FALLBACK)).max(1.0);
         ScreenRect::new(self.center_x - w * 0.5, self.lane_height - h * 0.5, w, h)
+    }
+
+    /// Play line rect using the fallback aspect.
+    pub fn play_line_rect(&self) -> ScreenRect {
+        self.play_line_rect_for(0, 0)
     }
 
     /// Full-screen `cover` rect for background image (never leaves black bars on 20:9 or 4:3).

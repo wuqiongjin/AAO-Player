@@ -14,7 +14,9 @@
 - **票 13 资源包格式对齐**（2026-12-07 定案·用户）：`pack.json` 唯一加载器放 RN/TS 侧（校验/来源/路径解析），Rust 只消费绝对路径与坐标/采样元数据；`game-ui` 包纳入 `sim/sprites/jp/{combo,digits,particles}.png`（27 文件）；`rank-letter` 本轮仅 SS 显式声明；`bundled` 由原生模块递归复制到私有目录。详见 [票 13](./issues/13-资源包格式与内置资源来源.md)。
 - **票 08 manifest 与 13 pack 单元对齐**（2026-12-07 定案·用户）：`manifest.json` 按 6 个 pack 装载单元定义（`note-skin` / `directional-flick` / `fieldskin` / `bgskin` / `game-ui` / `keysound`）；音符皮肤 = `note-skin` + `directional-flick`，`game-ui` 单包驱动判定字/特效两栏；激活键 `sourceId + category + id`，pack 带 `version` / `sha256` / `bytes`；本地 `.zip` v1 单包；外部包允许部分包并逐项回退。详见 [票 08](./issues/08-外部资源来源协议与皮肤包管理.md)。
 - **票 03 低延迟音频与真实素材收口**（2026-12-08 结票）：Android Oboe / iOS CoreAudio 真实键音包（含 `GREAT`/`GOOD` 与 `HOLD` 回退）、真实 BGM 主时钟与播完暂停、蓝牙重连恢复双端真机复验通过。详见 [票 03](./issues/03-低延迟音频引擎与主时钟.md)。
-- **票 04 渲染管线与原生触控视图开工前对齐**（2026-12-08 定案·用户）：平板水平基线 `min(H/750, W/1334)` + 纵深 `0.82H` + 背景全屏 `cover`；票 04 内置 Auto 视觉回放 + 独立多指轨道反馈；Debug 压测谱接入社区谱 `150030`（含音频）+ `bgm001` 官谱；顶栏 HUD 走真实素材 + Rust 轻量内置字形图集；WGSL 带体直画主通道；iOS `UIView`+`CAMetalLayer`+`CADisplayLink` 120Hz（`CADisableMinimumFrameDurationOnPhone`）、Android `vulkan`；双层锁测（无 GPU 含 `naga` 校验 + 有适配器跑离屏）。详见 [票 04](./issues/04-wgpu渲染管线与原生触控视图.md)。
+- **票 04 渲染管线与原生触控视图开工前对齐**（2026-12-08 定案·用户）：平板水平基线 `min(H/750, W/1334)` + 纵深 `0.82H` + 背景全屏 `cover`；票 04 内置 Auto 视觉回放 + 独立多指轨道反馈；Debug 压测谱接入社区谱 `150030`（含音频）+ `bgm001` 官谱；顶栏 HUD 走真实素材 + Rust 轻量内置字形图集；WGSL 带体直画主通道；iOS `UIView`+`CAMetalLayer`+`CADisplayLink` 120Hz（`CADisableMinimumFrameDurationOnPhone`）、Android `vulkan`；双层锁测（无 GPU 含 `naga` 校验 + 有适配器跑离屏）。详见 [票 04](./issues/04-wgpu渲染管线与原生触控视图.md)。**（2026-12-09 修订：其中「纵深 `0.82H`」条款已作废——官方实测平板 `0.758H`、手机 `0.777H`，改由 [票 14](./issues/14-官方打歌画面几何标定与判定线基准修正.md) 的分档口径接管；背景 `cover`、消失点共线与四个可调项仍然有效。）**
+
+- **官方画面几何分档口径**（2026-12-09 定案·用户）：官方手机与平板是两套布局，按 `W/H` 阈值 `1.75` 分档——平板 `0.758H / 11.56%W`、手机 `0.777H / 8.72%W`（provisional）；场地图固定 `1160:610`、play line 读纹理宽高比；纵移改绝对值 `65–90%H`、轨宽乘数收窄 `0.85–1.25`，并留「恢复官方默认」。16:9 手机样本仍在待取件。详见 [票 14](./issues/14-官方打歌画面几何标定与判定线基准修正.md) 与 [实测文档](../../docs/research/official-stage-geometry.md)。
 
 ## 里程碑与票清单
 
@@ -23,7 +25,8 @@
 - `resolved` [02-谱面解析与编译管线](./issues/02-谱面解析与编译管线.md) (`feature`, blocked by `01`) — `aao-chart`：Bestdori JSON 校验与解析、非单调滑条规范化、`BpmTimeline`、编译期预派生与双口径键音、`TimeScaleTimeline` 轻量接缝。
 - `resolved` [03-低延迟音频引擎与主时钟](./issues/03-低延迟音频引擎与主时钟.md) (`feature`, blocked by `01`, `13`) — `aao-audio`：Android Oboe + iOS CoreAudio 低延迟输出、BGM 解码、真实键音包加载与音频主时钟（Android/iOS 双端真实键音与 BGM 复验通过，2026-12-08 结票）。
 - `resolved` [13-资源包格式与内置资源来源](./issues/13-资源包格式与内置资源来源.md) (`feature`, blocked by `01`) — `pack.json` v1 规范、dev 期物化脚本产物、`bundled` 只读来源、缺件逐项兜底；产物即票 08 协议的第一个资源包。
-- `open` [04-wgpu渲染管线与原生触控视图](./issues/04-wgpu渲染管线与原生触控视图.md) (`feature`, blocked by `01, 02, 03, 13`) — `aao-render` + Expo Native Module：`SurfaceView`/`CAMetalLayer` 120Hz `wgpu` 渲染、WGSL 滑条带体、原生多点触控直传与手机/平板自适应投影；**首日消费真实皮肤图集与判定位图**（2026-12-08 已完成 Q1–Q6 开工前对齐）。
+- `open` [04-wgpu渲染管线与原生触控视图](./issues/04-wgpu渲染管线与原生触控视图.md) (`feature`, blocked by `01, 02, 03, 13`) — `aao-render` + Expo Native Module：`SurfaceView`/`CAMetalLayer` 120Hz `wgpu` 渲染、WGSL 滑条带体、原生多点触控直传与手机/平板自适应投影；**首日消费真实皮肤图集与判定位图**（2026-12-08 已完成 Q1–Q6 开工前对齐；2026-12-09 iOS 真机验收发现「状态栏常驻 / 120Hz 锁 60 / 判定线纵深不符」三项待修，见票内 Comments）。
+- `claimed` [14-官方打歌画面几何标定与判定线基准修正](./issues/14-官方打歌画面几何标定与判定线基准修正.md) (`grilling`, blocked by `04`) — 用官方实测替代 `0.82H`：按 `W/H` 1.75 分档取判定线 `0.758H / 0.777H`、轨宽 `11.56% / 8.72% W`；纵移改绝对值（65–90%）、轨宽乘数收窄（0.85–1.25）；场地图固定 1160:610、play line 读纹理宽高比。
 
 ### M1 — 核心判定、校准、练习与本地成绩
 - `open` [05-核心判定引擎与极端谱面边界](./issues/05-核心判定引擎与极端谱面边界.md) (`feature`, blocked by `02, 03, 04`) — `aao-judge`：对齐邦邦/Sonolus 判定窗口、轨道区域占领滑条（含 SP 绿条）、Directional/Flick、倒流/越界轨/首条 BPM 之前（`time < 0`）口径。

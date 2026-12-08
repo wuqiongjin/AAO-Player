@@ -11,8 +11,8 @@ use crate::config::{RenderConfig, SafeInsetsPx};
 use crate::font::{RADIAL_CIRCLE_UV, SOFT_BEAM_UV, UvRect, WHITE_UV, glyph_uv, tick_triangle_uv};
 use crate::geometry::{
     FieldMetrics, SIM_HOLD_RING_SQUASH, SIM_LANE_FLASH_ALPHA, SIM_LANE_FLASH_DURATION,
-    SIM_SPRITE_EFFECT_DURATION, ScreenRect, approach_a, approach_seconds, combo_pop_scale,
-    ease_in_cubic, ease_out_cubic, is_visual_in_window,
+    SIM_SPRITE_EFFECT_DURATION, ScreenRect, StageTier, approach_a, approach_seconds,
+    combo_pop_scale, ease_in_cubic, ease_out_cubic, is_visual_in_window,
 };
 
 #[repr(C)]
@@ -296,10 +296,11 @@ impl SceneFrame {
         }
 
         if tex_dims.loaded[TextureSlot::Field as usize] {
+            let (fw, fh) = tex_dims.dims[TextureSlot::Field as usize];
             self.pre_band.push_quad(
                 TextureSlot::Field,
                 BlendKind::Alpha,
-                metrics.field_image_rect(),
+                metrics.field_image_rect_for(fw, fh),
                 FULL_UV,
                 [1.0, 1.0, 1.0, 1.0],
                 0,
@@ -374,10 +375,11 @@ impl SceneFrame {
         }
 
         if tex_dims.loaded[TextureSlot::PlayLine as usize] {
+            let (pw, ph) = tex_dims.dims[TextureSlot::PlayLine as usize];
             self.pre_band.push_quad(
                 TextureSlot::PlayLine,
                 BlendKind::Alpha,
-                metrics.play_line_rect(),
+                metrics.play_line_rect_for(pw, ph),
                 FULL_UV,
                 [1.0, 1.0, 1.0, 1.0],
                 0,
@@ -1055,16 +1057,24 @@ impl SceneFrame {
             self.post_band.push_quad(
                 TextureSlot::Procedural,
                 BlendKind::Alpha,
-                ScreenRect::new(dbg_x - 8.0, dbg_y - 6.0, dbg_h * 28.0, dbg_h * 2.4),
+                ScreenRect::new(dbg_x - 8.0, dbg_y - 6.0, dbg_h * 42.0, dbg_h * 2.4),
                 WHITE_UV,
                 [0.03, 0.05, 0.10, 0.72],
                 0,
             );
             self.text_buf.clear();
+            let tier = match metrics.tier {
+                StageTier::Tablet => "TAB",
+                StageTier::Phone => "PHN",
+            };
             let _ = write!(
                 &mut self.text_buf,
-                "FPS:{:3.0} TOUCH:{} (PEAK:{}) HIST:{} T:{:.1}",
+                "FPS:{:3.0} {}x{} {} L{:.0}% TOUCH:{} (PEAK:{}) HIST:{} T:{:.1}",
                 telemetry.fps,
+                metrics.surface_w as u32,
+                metrics.surface_h as u32,
+                tier,
+                metrics.judgement_line_ratio * 100.0,
                 touches.active_count(),
                 touches.peak_simultaneous(),
                 touches.historical_events(),

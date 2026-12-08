@@ -49,7 +49,9 @@
 
 ### 2026-12-08 开工前对齐（用户定案 Q1–Q6）
 
-- **Q1 手机/平板几何口径（定案·用户 2026-12-08）**：表演背景全屏 `cover`；轨道水平基线取 `scale_x = min(H/750, W/1334)` 防 4:3/3:2 平板外轨溢边，判定线纵深保持按屏高 `0.82 × H`（保持消失点与场地图车道线严格重合），叠加轨宽缩放 / 判定线纵移 / 音符大小 / 镜像。
+- **Q1 手机/平板几何口径（~~定案·用户 2026-12-08~~ · 2026-12-09 作废）**：~~表演背景全屏 `cover`；轨道水平基线取 `scale_x = min(H/750, W/1334)` 防 4:3/3:2 平板外轨溢边，判定线纵深保持按屏高 `0.82 × H`（保持消失点与场地图车道线严格重合），叠加轨宽缩放 / 判定线纵移 / 音符大小 / 镜像。~~
+  **作废原因**：`0.82 × H` 与官方实测不符（平板低 6.2%、手机低 5.2%），轨宽在手机档偏宽 24%。判定线纵深 / 轨宽 / 场地图尺寸改由 [票 14](./14-官方打歌画面几何标定与判定线基准修正.md) 的分档口径接管。
+  **仍然有效**：背景全屏 `cover`、消失点共线、以及「轨宽缩放 / 判定线纵移 / 音符大小 / 镜像」四个可调项（其中纵移与轨宽的语义与范围由票 14 重新定案：纵移改绝对值 `65–90%`，轨宽乘数收窄到 `0.85–1.25`）。
 - **Q2 交互与验证驱动（定案·用户 2026-12-08）**：票 05 判定核落地前，票 04 内置 Auto 视觉回放模式（过线特效、按住环、Combo、8 格判定字、分数条、可选自动键音），并叠加独立多指触控轨道光束 + 活跃指数字/FPS 调试角标。
 - **Q3 测试谱面（定案·用户 2026-12-08）**：压测谱采用 Bestdori 社区谱 **`150030`**（含音频，覆盖除越界轨外几乎全部复杂特性）+ `bgm001` 官谱对照，落 `.local-assets/test-media/`（仅 Debug 嵌入，Release 闸门拦截）。后续另开专门的「谱面压力测试」票覆盖越界轨与极限压测。
 - **Q4 顶栏 HUD 数字与文本（定案·用户 2026-12-08）**：外框/填充/星流/暂停/`AUTO LIVE` 走真实 `game-ui` 素材；官方缺失的顶栏分数数字、生命数字、`C/B/A/S/SS` 刻度字与调试数字走 Rust 内置轻量位图字形图集（加载期一次上传，帧循环零分配、零 JS）。
@@ -77,3 +79,39 @@
 - **症状**：dev / main 产出的未签名 IPA 侧载到 iPhone 后先黑屏，数秒后红屏 `No script URL provided ... unsanitizedScriptURLString = (null)`。
 - **定位**：`fed9311` 把 `.github/workflows/ios-unsigned-ipa.yml` 的非 tag 构建从 `-configuration Release` 改成 `Debug`。解包实测该 IPA 含 `ip.txt`（`192.168.64.13`，Debug 真机构建指纹）与 `AAOPlayer.debug.dylib`，且**完全没有 `main.jsbundle`**；Expo 模板在 Debug 下 `SKIP_BUNDLING` 跳过 JS 打包，`AppDelegate` 的 `#if DEBUG` 又只连 Metro，真机必然拿不到 script URL。
 - **修复**：非 tag 统一 `-configuration Release` + `AAO_EMBED_ASSETS=1`（与 Android 免 Metro 验收包同口径），`plugins/withAaoPlayerConfig.js` 的 `test-media` 嵌入条件同步放宽；打包阶段新增 `main.jsbundle` 存在、无 `ip.txt`、`aao-packs/test-media` 存在三条断言，防止再次产出需 Metro 的 IPA。
+
+### 2026-12-09 iOS 真机验收：状态栏常驻 / 120Hz 锁 60 / 官方几何标定
+
+验收包：`AAOPlayer-unsigned.ipa`（28.0 MB，Release，内嵌 `main.jsbundle` 与 `aao-packs/test-media`）。
+构建基线（流水线日志 `11_Build unsigned AAOPlayer.app.txt`）：**Xcode 26.6 / `iphoneos26.5`**；`DTXcode=2660`、`DTPlatformVersion=26.5`。
+设备：**iPad Pro 11"（2388×1668，120Hz ProMotion）+ iPadOS 18.1.1**；「限制帧速率」已关。
+
+#### A. 顶部状态栏常驻（bug，待修）
+
+- **现象**：打歌页顶部常驻系统状态栏（时间/日期/WiFi/电量），HUD 顶栏被压在其下方。
+- **根因（已定位到具体机制）**：`react-native-screens` 在 `+load` 里**把全工程所有 `UIViewController` 的 `childViewControllerForStatusBarHidden/Style` 与 `childViewControllerForHomeIndicatorAutoHidden` 换成自己的实现**（`node_modules/react-native-screens/ios/UIViewController+RNScreens.mm`）。于是查询链变成：
+  `ExpoRootViewController`（`prefersStatusBarHidden = RCTStatusBarAppearance.hidden`，被 swizzle 跳过）→ `RNSScreenStack` → 顶层 `RNSScreen.prefersStatusBarHidden = screenView.statusBarHidden`（默认 `false`）。
+  因此 **`app/_layout.tsx` 里的 `<StatusBar hidden />` 在本栈内永远不会生效**，JS 状态栏 API 只对 RN `Modal` 的 `RCTFabricModalHostViewController` 有效。
+- **排除项**：解包实测 IPA `Info.plist` 的 `UIViewControllerBasedStatusBarAppearance = true`、`CADisableMinimumFrameDurationOnPhone = true`、`UIRequiresFullScreen = true`，且 SDK 是 26.5（未触发 RN 在 iOS 27 SDK 下把 app-level API 变 no-op 的分支），故与 Info.plist、SDK 版本无关。
+- **修复口径（本轮实现口径·待验收）**：native-stack 屏级选项
+  `Stack screenOptions = { statusBarHidden: true, statusBarStyle: 'light', autoHideHomeIndicator: true }`
+  （`expo-router` 的 `NativeStackView` 会把它透传给 `RNSScreen` 的 `statusBarHidden` / `homeIndicatorHidden`）。`<StatusBar hidden />` 保留，负责 Modal 呈现期的捕获状态。该路径是 VC-based appearance，同时是 iOS 27 下唯一可用的写法。
+- **验证**：重出包后打歌页顶部无状态栏、底部无 home indicator；首页同样生效；再次弹出暂停面板不会闪回。
+
+#### B. 120Hz 设备稳定 60 fps（bug，待定性）
+
+- **现象**：HUD `FPS: 60` 稳定，`T` 持续走表（非卡死）。
+- **已知事实**：设备面板 120Hz、限帧开关已关、`CADisableMinimumFrameDurationOnPhone=true`、`CADisplayLink.preferredFrameRateRange = (60,120,120)` 且先设后 `add`；Rust 侧 `fps_smoothed` 是打歌线程迭代频率的 EMA（`session.rs`），所以 60 表示**渲染循环本身**只有 60 次/秒，不是"显示 60"。
+- **候选原因**（尚未区分，需探针）：
+  1. 显示链路只来 60 tick（系统/场景限帧、低电量、热降频）；
+  2. tick 120 但每帧 `get_current_texture → present` + CPU 耗时 > 8.33 ms，稳定隔一个 vsync 出一帧；
+  3. `desired_maximum_frame_latency = 1` 使 wgpu-hal 把 `CAMetalLayer.maximumDrawableCount` 设为 **2**（`wgpu-hal-31.0.1/src/metal/surface.rs`），双缓冲余量为 0，任何抖动都掉 60；
+  4. `VsyncSignal::wait_timeout` 的兜底 `Duration::from_millis(16)`（`session.rs`）恰好是 60Hz 周期，tick 丢失时会精确锁 60。
+- **下一步（探针，待开工）**：Swift 侧每秒上报 `CADisplayLink` 实测间隔 + `screen.maximumFramesPerSecond`（新 FFI `aao_render_set_display_info`），HUD 扩为 `FPS/VS/MAX/FT/PF`；同时加 `desired_maximum_frame_latency` 的 1↔2 A/B 开关。
+
+#### C. 判定线纵深与官方不符（已定案，转票 14 实现）
+
+- 官方 iPad 截图实测判定线在 **0.7578 H**，原实现 `0.82 H` 低了 6.2%；用户感知的 `判定线纵移 -6%` 恰好等于 0.76，属于"手动补正"而非标定。
+- 平板档可用「1334×750 设计面等比缩放 + 整面垂直居中、线在设计 y=615」复现到 1 px；**手机档（iPhone 14 Pro 录屏帧 0.7698 H / 8.61% W + 国服安卓原生两帧 0.7845 H / 8.82% W）与该模型冲突**，说明官方是手机 / 平板两套布局。
+- 定案口径（用户 2026-12-09）：`W/H < 1.75` 用 `0.758 H / 11.56% W`，否则用 `0.777 H / 8.72% W`；纵移改绝对值、轨宽乘数收窄。实现与锁测见 [票 14](./14-官方打歌画面几何标定与判定线基准修正.md)；实测数据与方法见 [官方打歌画面几何实测](../../../docs/research/official-stage-geometry.md)。
+- 连带发现（同票 14 一并修）：`PLAY_LINE_ASPECT = 38/1800` 写死，而 33 张官方 play line 高度 18–186 px 不等；`field_image_rect` 高度由 `lane_height` 推导导致场地图纵向拉伸，进而使贴图内烘焙的车道线与音符轨迹错位。
