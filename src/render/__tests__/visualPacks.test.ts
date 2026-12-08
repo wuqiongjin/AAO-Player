@@ -1,30 +1,86 @@
-import fs from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import {
-  BundledPackSource,
+  PACK_FILE_NAME,
   PackLoader,
-  createBundledSelections,
+  validatePackManifest,
+  type PackCategory,
   type PackFileSystem,
+  type PackRecord,
+  type PackSelection,
+  type PackSource,
 } from '@/assets/packs';
 import { resolveVisualPackBundle, toNativeFilePath } from '@/render/visualPacks';
 
-const nodeFs: PackFileSystem = {
-  async exists(uri) {
-    try {
-      await fs.access(uri);
-      return true;
-    } catch {
-      return false;
+const FIXTURES_ROOT = path.join(__dirname, '../../assets/packs/__fixtures__');
+
+const VISUAL_CATEGORIES: PackCategory[] = [
+  'note-skin',
+  'directional-flick',
+  'fieldskin',
+  'bgskin',
+  'game-ui',
+];
+
+/**
+ * 用 `__fixtures__/<category>/pack.json` 拼一个只读内存来源。
+ *
+ * 真实 bundled 目录 `<root>/<category>/<id>/` 是 `scripts/dev/materialize-packs.mjs`
+ * 落到 `.local-assets/` 的本地取件产物（gitignore，CI 上不存在），所以这个测试不能依赖它；
+ * 目录布局与缺件回退由 `__tests__/packs/packLoader.test.ts` 覆盖。
+ */
+function createFixtureSource(): {
+  source: PackSource;
+  selections: Partial<Record<PackCategory, PackSelection>>;
+} {
+  const sourceId = 'fixtures';
+  const records: PackRecord[] = [];
+  const selections: Partial<Record<PackCategory, PackSelection>> = {};
+
+  for (const category of VISUAL_CATEGORIES) {
+    const raw: unknown = JSON.parse(
+      readFileSync(path.join(FIXTURES_ROOT, category, PACK_FILE_NAME), 'utf8'),
+    );
+    const result = validatePackManifest(raw);
+    if (!result.ok) {
+      throw new Error(
+        `${category} fixture invalid: ${result.issues.map((issue) => issue.path).join(',')}`,
+      );
     }
+    records.push({
+      sourceId,
+      sourceKind: 'bundled',
+      category,
+      id: result.manifest.id,
+      label: result.manifest.label,
+      rootUri: `/fixtures/${category}/${result.manifest.id}`,
+      manifest: result.manifest,
+    });
+    selections[category] = { sourceId, category, id: result.manifest.id };
+  }
+
+  const source: PackSource = {
+    id: sourceId,
+    kind: 'bundled',
+    label: 'Fixture packs',
+    isAvailable: async () => true,
+    listPacks: async (category) =>
+      records.filter((record) => !category || record.category === category),
+    getPack: async (category, id) =>
+      records.find((record) => record.category === category && record.id === id) ?? null,
+  };
+
+  return { source, selections };
+}
+
+/** 存在性一律为真：这里只验证 pack.json 声明 → 桥接字段的映射，不验证真实文件落盘。 */
+const presentFileSystem: PackFileSystem = {
+  exists: async () => true,
+  readTextFile: async (uri) => {
+    throw new Error(`unexpected readTextFile: ${uri}`);
   },
-  async listDirectory(uri) {
-    const entries = await fs.readdir(uri, { withFileTypes: true });
-    return entries.map((e) => ({ name: e.name, isDirectory: e.isDirectory() }));
-  },
-  async readTextFile(uri) {
-    return fs.readFile(uri, 'utf8');
-  },
+  listDirectory: async () => [],
 };
 
 describe('resolveVisualPackBundle', () => {
@@ -36,25 +92,8 @@ describe('resolveVisualPackBundle', () => {
   });
 
   it('resolves all 5 visual pack categories and 8 judge regions from PackLoader', async () => {
-    const bundledRoot = path.resolve(process.cwd(), '.local-assets/packs/bundled/aao-packs');
-    const fixturesRoot = path.resolve(process.cwd(), 'src/assets/packs/__fixtures__');
-    let root = fixturesRoot;
-    try {
-      if ((await fs.stat(bundledRoot)).isDirectory()) {
-        root = bundledRoot;
-      }
-    } catch {
-      // fallback to fixtures in environments without fetched assets
-    }
-
-    const source = new BundledPackSource({ rootUri: root, fs: nodeFs });
-    const selections = createBundledSelections('bundled');
-    const loader = new PackLoader({
-      sources: [source],
-      fs: nodeFs,
-      selections,
-      defaultPacks: selections,
-    });
+    const { source, selections } = createFixtureSource();
+    const loader = new PackLoader({ sources: [source], fs: presentFileSystem, selections });
 
     const bundle = await resolveVisualPackBundle(loader);
     expect(bundle.noteSkin.atlasPath).toBeTruthy();
