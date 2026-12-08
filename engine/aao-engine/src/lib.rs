@@ -8,6 +8,7 @@ use core::ffi::{CStr, c_char};
 #[cfg(target_os = "android")]
 mod android;
 pub mod audio_ffi;
+pub mod render_ffi;
 
 const ENGINE_VERSION_CSTR: &CStr = match CStr::from_bytes_with_nul(
     concat!("aao-engine ", env!("CARGO_PKG_VERSION"), "\0").as_bytes(),
@@ -62,5 +63,17 @@ mod tests {
         assert!(json.contains("\"running\":true"));
         assert!(json.contains("\"userOffsetMs\":35.00"));
         assert_eq!(audio_ffi::aao_audio_stop(), 0);
+    }
+
+    #[test]
+    fn render_session_handles_twenty_start_stop_cycles_and_touch_push() {
+        for _ in 0..20 {
+            assert_eq!(render_ffi::aao_render_session_start(None, core::ptr::null_mut()), 0);
+            assert!(render_ffi::aao_render_push_touch(0, 0, 500.0, 900.0, 1_000_000, false));
+            assert!(render_ffi::aao_render_push_touch(0, 2, 500.0, 900.0, 2_000_000, false));
+            render_ffi::aao_render_notify_vsync();
+            assert_eq!(render_ffi::aao_render_set_safe_insets(64.0, 0.0, 32.0, 20.0), 0);
+            assert_eq!(render_ffi::aao_render_session_stop(), 0);
+        }
     }
 }

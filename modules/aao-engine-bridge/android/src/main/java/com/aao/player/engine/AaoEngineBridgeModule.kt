@@ -7,6 +7,11 @@ class AaoEngineBridgeModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("AaoEngineBridge")
 
+    OnDestroy {
+      AaoEngineNative.nativeRenderSessionStop()
+      AaoEngineNative.nativeAudioStop()
+    }
+
     Function("getEngineVersion") {
       AaoEngineNative.nativeGetVersion()
     }
@@ -39,8 +44,6 @@ class AaoEngineBridgeModule : Module() {
       AaoEngineNative.nativeAudioSetUserOffsetMs(offsetMs)
     }
 
-    // Real key-sound/BGM loading runs on the module's background queue (AsyncFunction),
-    // decoding straight from local filesystem paths; audio bytes never cross the JS bridge.
     AsyncFunction("audioLoadKeySound") { id: Int, path: String ->
       AaoEngineNative.nativeAudioLoadKeySound(id, path) == 0
     }
@@ -88,6 +91,36 @@ class AaoEngineBridgeModule : Module() {
     AsyncFunction("ensureBundledPacks") {
       val context = appContext.reactContext?.applicationContext ?: return@AsyncFunction ""
       AaoBundledPacks.ensure(context)
+    }
+
+    /* ---- Ticket 04: 120Hz wgpu gameplay renderer ---- */
+
+    Function("renderSessionStart") {
+      AaoEngineNative.nativeRenderSessionStart() == 0
+    }
+
+    Function("renderSessionStop") {
+      AaoEngineNative.nativeRenderSessionStop()
+    }
+
+    AsyncFunction("renderLoadPacksJson") { packsJson: String ->
+      AaoEngineNative.nativeRenderLoadPacksJson(packsJson) == 0
+    }
+
+    AsyncFunction("renderLoadChartFile") { chartPath: String, ruleProfile: Int ->
+      AaoEngineNative.nativeRenderLoadChartFile(chartPath, ruleProfile) == 0
+    }
+
+    Function("renderClearChart") {
+      AaoEngineNative.nativeRenderClearChart()
+    }
+
+    Function("renderUpdateConfigJson") { configJson: String ->
+      AaoEngineNative.nativeRenderUpdateConfigJson(configJson) == 0
+    }
+
+    View(AaoGameplayView::class) {
+      Events("onLifecycleEvent")
     }
   }
 }

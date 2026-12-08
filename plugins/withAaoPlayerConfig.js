@@ -1,4 +1,4 @@
-const { withAndroidManifest, withAppBuildGradle, withXcodeProject } = require('expo/config-plugins');
+const { withAndroidManifest, withAppBuildGradle, withInfoPlist, withXcodeProject } = require('expo/config-plugins');
 
 /**
  * AAO Player Expo Config Plugin:
@@ -115,8 +115,17 @@ function withBundledPackBuildPhase(config) {
   });
 }
 
+
+function withIosHighRefreshRate(config) {
+  return withInfoPlist(config, (mod) => {
+    mod.modResults.CADisableMinimumFrameDurationOnPhone = true;
+    return mod;
+  });
+}
+
 module.exports = function withAaoPlayerConfig(config) {
   config = withSensorLandscape(config);
+  config = withIosHighRefreshRate(config);
   config = withReleaseSigning(config);
   config = withBundledPackBuildPhase(config);
   return config;

@@ -21,6 +21,12 @@ export interface AaoEngineBridgeNativeModule {
   audioUnloadBgm(): void;
   audioGetStatusJson(): string;
   ensureBundledPacks(): Promise<string>;
+  renderSessionStart(): boolean;
+  renderSessionStop(): void;
+  renderLoadPacksJson(packsJson: string): Promise<boolean>;
+  renderLoadChartFile(chartPath: string, ruleProfile: number): Promise<boolean>;
+  renderClearChart(): void;
+  renderUpdateConfigJson(configJson: string): boolean;
 }
 
 const AaoEngineBridge = requireNativeModule<AaoEngineBridgeNativeModule>('AaoEngineBridge');

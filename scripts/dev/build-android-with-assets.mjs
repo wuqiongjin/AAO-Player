@@ -25,6 +25,7 @@ const ASSET_STEPS = [
   { id: 'fetch-keysounds', label: '补齐官方 GREAT / HOLD 键音', script: 'scripts/dev/fetch-keysounds.mjs' },
   { id: 'materialize-packs', label: '物化资源包', script: 'scripts/dev/materialize-packs.mjs' },
   { id: 'fetch-test-bgm', label: '下载测试 BGM', script: 'scripts/dev/fetch-test-bgm.mjs' },
+  { id: 'fetch-test-charts', label: '下载测试谱面与音频', script: 'scripts/dev/fetch-test-charts.mjs' },
 ];
 
 const args = process.argv.slice(2);

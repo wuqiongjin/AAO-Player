@@ -7,6 +7,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   AudioKeySoundId,
@@ -134,6 +135,7 @@ function formatBgmStatus(
 }
 
 export default function HomeScreen() {
+  const router = useRouter();
   const { width, height } = useWindowDimensions();
   const viewport = useMemo(() => classifyViewport(width, height), [width, height]);
   const engine = useMemo(() => probeEngine(), []);
@@ -388,6 +390,41 @@ export default function HomeScreen() {
           contentContainerStyle={styles.statusPaneContent}
           showsVerticalScrollIndicator={false}
         >
+          <View style={styles.card}>
+            <View style={styles.cardHeaderRow}>
+              <Text style={styles.cardLabel}>120Hz wgpu Gameplay Stage (Ticket 04)</Text>
+            </View>
+            <Text style={styles.cardHint}>
+              全屏沉浸式原生视图（SurfaceView / CAMetalLayer）+ WGSL 滑条带体 + 原生多指触控直通
+            </Text>
+            <View style={styles.bgmRow}>
+              <Pressable
+                testID="launch-play-150030-btn"
+                disabled={!engine.ok}
+                onPress={() => router.push({ pathname: '/play', params: { chart: '150030' } })}
+                style={({ pressed }) => [
+                  styles.primaryBtn,
+                  !engine.ok && styles.btnDisabled,
+                  pressed && styles.btnPressed,
+                ]}
+              >
+                <Text style={styles.primaryBtnText}>进入压测谱 150030 (Lv.35)</Text>
+              </Pressable>
+              <Pressable
+                testID="launch-play-bgm001-btn"
+                disabled={!engine.ok}
+                onPress={() => router.push({ pathname: '/play', params: { chart: 'bgm001' } })}
+                style={({ pressed }) => [
+                  styles.smallBtn,
+                  !engine.ok && styles.btnDisabled,
+                  pressed && styles.btnPressed,
+                ]}
+              >
+                <Text style={styles.smallBtnText}>官谱对照 bgm001 Expert</Text>
+              </Pressable>
+            </View>
+          </View>
+
           <View style={styles.card}>
             <View style={styles.cardHeaderRow}>
               <Text style={styles.cardLabel}>Audio Smoke Test (aao-audio)</Text>

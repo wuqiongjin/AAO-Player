@@ -22,38 +22,18 @@ int32_t aao_audio_set_metronome(bool enabled, double bpm, uint8_t beats_per_bar)
 int32_t aao_audio_set_key_sound_enabled(bool enabled);
 int32_t aao_audio_set_user_offset_ms(double offset_ms);
 
-/**
- * Loads one real key-sound sample from a local filesystem path (never Base64).
- * `path == NULL` or `""` clears the slot so future triggers stay silent.
- * Returns 0 on success, -1 on decode failure, -2 for an invalid slot id.
- */
 int32_t aao_audio_load_key_sound(uint8_t id, const char *path);
-
-/** Loads the optional slide-hold loop sample; NULL / "" keeps the channel silent. */
 int32_t aao_audio_load_slide_hold_loop(const char *path);
-
-/**
- * Loads a real BGM file from a local filesystem path and returns its duration in seconds,
- * or a negative value on failure. Never pass audio bytes through the JS bridge.
- */
 double aao_audio_load_bgm(const char *path);
 
 int32_t aao_audio_play(void);
 int32_t aao_audio_pause(void);
-/**
- * Seeks the audio clock/BGM. `bgm_gate_sec > 0` keeps BGM silent until that song time
- * (practice-mode leading silence); pass `0` for an immediate seek.
- */
 int32_t aao_audio_seek(double song_time_sec, double bgm_gate_sec);
 int32_t aao_audio_set_rate(double rate);
 int32_t aao_audio_set_bgm_volume(float volume);
 int32_t aao_audio_set_se_volume(float volume);
 int32_t aao_audio_unload_bgm(void);
 
-/**
- * Returns a heap-allocated NUL-terminated UTF-8 JSON snapshot of the audio engine
- * status and ClockAnchor. Callers MUST free the returned pointer with `aao_string_free`.
- */
 char *aao_audio_status_json(void);
 void aao_string_free(char *ptr);
 
@@ -68,6 +48,44 @@ void aao_audio_ios_route_change(
     double io_buffer_sec,
     double output_latency_sec
 );
+
+/* ---- Ticket 04: 120Hz wgpu gameplay renderer & multi-touch FFI ---- */
+
+/**
+ * Discrete lifecycle event callback fired from the gameplay thread (never per-frame).
+ * event_code: 0 = Ready, 1 = Paused, 2 = Finished, 3 = Failed, 4 = Error.
+ */
+typedef void (*AaoLifecycleCallback)(
+    uint8_t event_code,
+    const char *detail_utf8,
+    void *user_data
+);
+
+int32_t aao_render_session_start(AaoLifecycleCallback callback, void *user_data);
+int32_t aao_render_session_stop(void);
+int32_t aao_render_load_packs_json(const char *packs_json);
+int32_t aao_render_load_chart_file(const char *chart_path, uint8_t rule_profile);
+int32_t aao_render_clear_chart(void);
+int32_t aao_render_update_config_json(const char *config_json);
+int32_t aao_render_set_safe_insets(float left, float top, float right, float bottom);
+
+/** Lightweight VSync signaler called by CADisplayLink / Choreographer (never renders on UI thread). */
+void aao_render_notify_vsync(void);
+
+/** Non-blocking physical-pixel touch push into the fixed-capacity SPSC ring buffer. */
+bool aao_render_push_touch(
+    uint32_t pointer_id,
+    uint8_t phase,
+    float x_px,
+    float y_px,
+    uint64_t host_time_ns,
+    bool is_historical
+);
+
+/** Synchronous surface attach/resize/detach handshakes (iOS CAMetalLayer). */
+int32_t aao_render_attach_metal_layer(void *ca_metal_layer, uint32_t width, uint32_t height);
+int32_t aao_render_resize_surface(uint32_t width, uint32_t height);
+int32_t aao_render_detach_surface(void);
 
 #ifdef __cplusplus
 }

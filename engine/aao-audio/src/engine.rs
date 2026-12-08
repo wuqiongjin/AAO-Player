@@ -129,9 +129,14 @@ impl AudioEngine {
     pub fn load_bgm_file(&mut self, path: &Path) -> Result<f64, AudioError> {
         let target_sr = self.output_sample_rate();
         let buffer = decode_audio_file(path, target_sr)?;
-        let duration = buffer.duration_sec();
-        self.send_cmd(AudioCommand::SwapBgm(Some(buffer)));
-        Ok(duration)
+        Ok(self.swap_bgm_buffer(Some(buffer)))
+    }
+
+    /// Installs a pre-decoded BGM buffer without holding any lock during file decoding.
+    pub fn swap_bgm_buffer(&mut self, buffer: Option<Arc<AudioBuffer>>) -> f64 {
+        let duration = buffer.as_ref().map_or(0.0, |b| b.duration_sec());
+        self.send_cmd(AudioCommand::SwapBgm(buffer));
+        duration
     }
 
     pub fn load_bgm_bytes(
@@ -165,18 +170,25 @@ impl AudioEngine {
     pub fn load_key_sound_file(&mut self, id: KeySoundId, path: &Path) -> Result<(), AudioError> {
         let target_sr = self.output_sample_rate();
         let buffer = decode_audio_file(path, target_sr)?;
-        self.send_cmd(AudioCommand::SwapKeySound {
-            id,
-            buffer: Some(buffer),
-        });
+        self.swap_key_sound_buffer(id, Some(buffer));
         Ok(())
+    }
+
+    /// Installs a pre-decoded key-sound buffer (decouples disk/codec work from engine lock).
+    pub fn swap_key_sound_buffer(&mut self, id: KeySoundId, buffer: Option<Arc<AudioBuffer>>) {
+        self.send_cmd(AudioCommand::SwapKeySound { id, buffer });
     }
 
     pub fn load_slide_hold_loop_file(&mut self, path: &Path) -> Result<(), AudioError> {
         let target_sr = self.output_sample_rate();
         let buffer = decode_audio_file(path, target_sr)?;
-        self.send_cmd(AudioCommand::SwapSlideHoldLoop(Some(buffer)));
+        self.swap_slide_hold_loop_buffer(Some(buffer));
         Ok(())
+    }
+
+    /// Installs a pre-decoded slide-hold loop buffer (decouples disk/codec work from engine lock).
+    pub fn swap_slide_hold_loop_buffer(&mut self, buffer: Option<Arc<AudioBuffer>>) {
+        self.send_cmd(AudioCommand::SwapSlideHoldLoop(buffer));
     }
 
     /// Clears a key-sound slot so future triggers stay silent (used when a pack does not

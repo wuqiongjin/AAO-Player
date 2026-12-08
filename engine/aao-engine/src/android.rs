@@ -220,3 +220,210 @@ pub extern "system" fn Java_com_aao_player_engine_AaoEngineNative_nativeAudioGet
         Err(_) => core::ptr::null_mut(),
     }
 }
+
+/* ---- Ticket 04: Render session, SurfaceView ANativeWindow, VSync & Multi-touch JNI ---- */
+
+#[link(name = "android")]
+unsafe extern "C" {
+    fn ANativeWindow_fromSurface(
+        env: *mut core::ffi::c_void,
+        surface: jni::sys::jobject,
+    ) -> *mut core::ffi::c_void;
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_aao_player_engine_AaoEngineNative_nativeRenderSessionStart<
+    'local,
+>(
+    env: JNIEnv<'local>,
+    class: JClass<'local>,
+) -> jint {
+    let jvm = env.get_java_vm().ok();
+    let class_ref = env.new_global_ref(class).ok();
+    let listener = std::sync::Arc::new(move |ev: aao_render::LifecycleEvent| {
+        let (Some(vm), Some(cls_global)) = (jvm.as_ref(), class_ref.as_ref()) else {
+            return;
+        };
+        let Ok(mut env) = vm.attach_current_thread() else {
+            return;
+        };
+        let (code, detail) = crate::render_ffi::lifecycle_code_and_detail(&ev);
+        let Ok(jdetail) = env.new_string(detail) else {
+            return;
+        };
+        let cls = <&JClass<'_>>::from(cls_global.as_obj());
+        let _ = env.call_static_method(
+            cls,
+            "onNativeLifecycleEvent",
+            "(ILjava/lang/String;)V",
+            &[
+                jni::objects::JValue::Int(i32::from(code)),
+                jni::objects::JValue::Object(&jdetail),
+            ],
+        );
+    });
+    if crate::render_ffi::start_session_with_listener(listener).is_ok() {
+        0
+    } else {
+        -1
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_aao_player_engine_AaoEngineNative_nativeRenderSessionStop<
+    'local,
+>(
+    _env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) -> jint {
+    crate::render_ffi::aao_render_session_stop()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_aao_player_engine_AaoEngineNative_nativeRenderAttachSurface<
+    'local,
+>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    surface: jni::objects::JObject<'local>,
+    width: jint,
+    height: jint,
+) -> jint {
+    if surface.is_null() {
+        return -1;
+    }
+    let window_ptr = unsafe {
+        ANativeWindow_fromSurface(env.get_raw().cast::<core::ffi::c_void>(), surface.as_raw())
+    };
+    if window_ptr.is_null() {
+        return -2;
+    }
+    let w = width.max(1) as u32;
+    let h = height.max(1) as u32;
+    if unsafe { crate::render_ffi::attach_android_window(window_ptr, w, h) }.is_ok() {
+        0
+    } else {
+        -3
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_aao_player_engine_AaoEngineNative_nativeRenderResizeSurface<
+    'local,
+>(
+    _env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    width: jint,
+    height: jint,
+) -> jint {
+    crate::render_ffi::aao_render_resize_surface(width.max(1) as u32, height.max(1) as u32)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_aao_player_engine_AaoEngineNative_nativeRenderDetachSurface<
+    'local,
+>(
+    _env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) -> jint {
+    crate::render_ffi::aao_render_detach_surface()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_aao_player_engine_AaoEngineNative_nativeRenderLoadPacksJson<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    packs_json: JString<'local>,
+) -> jint {
+    let Some(cstr) = jstring_to_cstring(&mut env, &packs_json) else {
+        return -2;
+    };
+    unsafe { crate::render_ffi::aao_render_load_packs_json(cstr.as_ptr()) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_aao_player_engine_AaoEngineNative_nativeRenderLoadChartFile<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    chart_path: JString<'local>,
+    rule_profile: jint,
+) -> jint {
+    let Some(cstr) = jstring_to_cstring(&mut env, &chart_path) else {
+        return -2;
+    };
+    unsafe {
+        crate::render_ffi::aao_render_load_chart_file(cstr.as_ptr(), rule_profile.clamp(0, 1) as u8)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_aao_player_engine_AaoEngineNative_nativeRenderClearChart<'local>(
+    _env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) -> jint {
+    crate::render_ffi::aao_render_clear_chart()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_aao_player_engine_AaoEngineNative_nativeRenderUpdateConfigJson<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    config_json: JString<'local>,
+) -> jint {
+    let Some(cstr) = jstring_to_cstring(&mut env, &config_json) else {
+        return -2;
+    };
+    unsafe { crate::render_ffi::aao_render_update_config_json(cstr.as_ptr()) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_aao_player_engine_AaoEngineNative_nativeRenderSetSafeInsets<
+    'local,
+>(
+    _env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    left: jfloat,
+    top: jfloat,
+    right: jfloat,
+    bottom: jfloat,
+) -> jint {
+    crate::render_ffi::aao_render_set_safe_insets(left, top, right, bottom)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_aao_player_engine_AaoEngineNative_nativeRenderNotifyVsync<
+    'local,
+>(
+    _env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) {
+    crate::render_ffi::aao_render_notify_vsync();
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_aao_player_engine_AaoEngineNative_nativeRenderPushTouch<'local>(
+    _env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    pointer_id: jint,
+    phase: jint,
+    x_px: jfloat,
+    y_px: jfloat,
+    host_time_ns: jni::sys::jlong,
+    is_historical: jboolean,
+) -> jboolean {
+    let ok = crate::render_ffi::aao_render_push_touch(
+        pointer_id.max(0) as u32,
+        phase.clamp(0, 3) as u8,
+        x_px,
+        y_px,
+        host_time_ns.max(0) as u64,
+        is_historical != JNI_FALSE,
+    );
+    if ok { jni::sys::JNI_TRUE } else { JNI_FALSE }
+}

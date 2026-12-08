@@ -11,6 +11,7 @@ public class AaoEngineBridgeModule: Module {
     Name("AaoEngineBridge")
 
     OnDestroy {
+      _ = aao_render_session_stop()
       self.teardownAudioSessionObservers()
       _ = aao_audio_stop()
     }
@@ -121,8 +122,40 @@ public class AaoEngineBridgeModule: Module {
       return String(cString: raw)
     }
 
+
     AsyncFunction("ensureBundledPacks") { () -> String in
       AaoBundledPacks.ensure()
+    }
+
+    /* ---- Ticket 04: 120Hz wgpu gameplay renderer ---- */
+
+    Function("renderSessionStart") { () -> Bool in
+      aao_render_session_start(aaoLifecycleCBridge, nil) == 0
+    }
+
+    Function("renderSessionStop") { () -> Void in
+      _ = aao_render_session_stop()
+    }
+
+    AsyncFunction("renderLoadPacksJson") { (packsJson: String) -> Bool in
+      packsJson.withCString { aao_render_load_packs_json($0) == 0 }
+    }
+
+    AsyncFunction("renderLoadChartFile") { (chartPath: String, ruleProfile: Int) -> Bool in
+      let profile = UInt8(max(0, min(1, ruleProfile)))
+      return chartPath.withCString { aao_render_load_chart_file($0, profile) == 0 }
+    }
+
+    Function("renderClearChart") { () -> Void in
+      _ = aao_render_clear_chart()
+    }
+
+    Function("renderUpdateConfigJson") { (configJson: String) -> Bool in
+      configJson.withCString { aao_render_update_config_json($0) == 0 }
+    }
+
+    View(AaoGameplayView.self) {
+      Events("onLifecycleEvent")
     }
   }
 

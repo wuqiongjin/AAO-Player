@@ -13,15 +13,17 @@
 - **未发布阶段允许内置素材**（2026-12-07 定案·用户）：本地构建可用 `AAO_EMBED_ASSETS=1` 把 `.local-assets` 打进产物（debug / release 均可），仅限自用与团队内测；素材永不进 git；发版前由校验脚本拦截内置产物。
 - **票 13 资源包格式对齐**（2026-12-07 定案·用户）：`pack.json` 唯一加载器放 RN/TS 侧（校验/来源/路径解析），Rust 只消费绝对路径与坐标/采样元数据；`game-ui` 包纳入 `sim/sprites/jp/{combo,digits,particles}.png`（27 文件）；`rank-letter` 本轮仅 SS 显式声明；`bundled` 由原生模块递归复制到私有目录。详见 [票 13](./issues/13-资源包格式与内置资源来源.md)。
 - **票 08 manifest 与 13 pack 单元对齐**（2026-12-07 定案·用户）：`manifest.json` 按 6 个 pack 装载单元定义（`note-skin` / `directional-flick` / `fieldskin` / `bgskin` / `game-ui` / `keysound`）；音符皮肤 = `note-skin` + `directional-flick`，`game-ui` 单包驱动判定字/特效两栏；激活键 `sourceId + category + id`，pack 带 `version` / `sha256` / `bytes`；本地 `.zip` v1 单包；外部包允许部分包并逐项回退。详见 [票 08](./issues/08-外部资源来源协议与皮肤包管理.md)。
+- **票 03 低延迟音频与真实素材收口**（2026-12-08 结票）：Android Oboe / iOS CoreAudio 真实键音包（含 `GREAT`/`GOOD` 与 `HOLD` 回退）、真实 BGM 主时钟与播完暂停、蓝牙重连恢复双端真机复验通过。详见 [票 03](./issues/03-低延迟音频引擎与主时钟.md)。
+- **票 04 渲染管线与原生触控视图开工前对齐**（2026-12-08 定案·用户）：平板水平基线 `min(H/750, W/1334)` + 纵深 `0.82H` + 背景全屏 `cover`；票 04 内置 Auto 视觉回放 + 独立多指轨道反馈；Debug 压测谱接入社区谱 `150030`（含音频）+ `bgm001` 官谱；顶栏 HUD 走真实素材 + Rust 轻量内置字形图集；WGSL 带体直画主通道；iOS `UIView`+`CAMetalLayer`+`CADisplayLink` 120Hz（`CADisableMinimumFrameDurationOnPhone`）、Android `vulkan`；双层锁测（无 GPU 含 `naga` 校验 + 有适配器跑离屏）。详见 [票 04](./issues/04-wgpu渲染管线与原生触控视图.md)。
 
 ## 里程碑与票清单
 
 ### M0 — 垂直切片与工程地基
 - `resolved` [01-工程骨架与双端构建基线](./issues/01-工程骨架与双端构建基线.md) (`chore`) — Expo Prebuild + Rust Workspace + CNB 云原生开发环境/构建缓存 + Android APK / iOS 未签名 IPA 构建基线。
 - `resolved` [02-谱面解析与编译管线](./issues/02-谱面解析与编译管线.md) (`feature`, blocked by `01`) — `aao-chart`：Bestdori JSON 校验与解析、非单调滑条规范化、`BpmTimeline`、编译期预派生与双口径键音、`TimeScaleTimeline` 轻量接缝。
-- `open` [03-低延迟音频引擎与主时钟](./issues/03-低延迟音频引擎与主时钟.md) (`feature`, blocked by `01`, `13`) — `aao-audio`：Android Oboe + iOS CoreAudio 低延迟输出、BGM 解码、键音同刻归并/响度归一混音与音频主时钟；**2026-12-07 重开**：补真实键音包加载链路，并以真实键音 + 真实 BGM 复验（实现与自动化验证完成，待真机复验）。
+- `resolved` [03-低延迟音频引擎与主时钟](./issues/03-低延迟音频引擎与主时钟.md) (`feature`, blocked by `01`, `13`) — `aao-audio`：Android Oboe + iOS CoreAudio 低延迟输出、BGM 解码、真实键音包加载与音频主时钟（Android/iOS 双端真实键音与 BGM 复验通过，2026-12-08 结票）。
 - `resolved` [13-资源包格式与内置资源来源](./issues/13-资源包格式与内置资源来源.md) (`feature`, blocked by `01`) — `pack.json` v1 规范、dev 期物化脚本产物、`bundled` 只读来源、缺件逐项兜底；产物即票 08 协议的第一个资源包。
-- `open` [04-wgpu渲染管线与原生触控视图](./issues/04-wgpu渲染管线与原生触控视图.md) (`feature`, blocked by `01, 02, 03, 13`) — `aao-render` + Expo Native Module：`SurfaceView`/`MTKView` 120Hz `wgpu` 渲染、WGSL 滑条带体、原生多点触控直传与手机/平板自适应投影；**首日消费真实皮肤图集与判定位图**。
+- `open` [04-wgpu渲染管线与原生触控视图](./issues/04-wgpu渲染管线与原生触控视图.md) (`feature`, blocked by `01, 02, 03, 13`) — `aao-render` + Expo Native Module：`SurfaceView`/`CAMetalLayer` 120Hz `wgpu` 渲染、WGSL 滑条带体、原生多点触控直传与手机/平板自适应投影；**首日消费真实皮肤图集与判定位图**（2026-12-08 已完成 Q1–Q6 开工前对齐）。
 
 ### M1 — 核心判定、校准、练习与本地成绩
 - `open` [05-核心判定引擎与极端谱面边界](./issues/05-核心判定引擎与极端谱面边界.md) (`feature`, blocked by `02, 03, 04`) — `aao-judge`：对齐邦邦/Sonolus 判定窗口、轨道区域占领滑条（含 SP 绿条）、Directional/Flick、倒流/越界轨/首条 BPM 之前（`time < 0`）口径。
@@ -44,3 +46,4 @@
 - 安卓主流国产机型在 Oboe `PerformanceMode::LowLatency` + `SharingMode::Exclusive` 下的实测往返延迟与蓝牙切换重连行为（票 03 实测）。
 - Bestdori 服务端对 `BPM` / `Single` / `Slide` 上额外自定义字段（字符串/数字/嵌套对象）的精确白名单或保留行为（票 12 实测）。
 - AAO Editor 侧配套能力（本仓外，需在 `bangdream-editor` 另开票）：① 让构建产物额外直出标准 `pack.json` / `manifest.json`（本仓 dev 期投影已先行自产，待上游直出后换源即可）；② 局域网测谱本地服务端与推送 UI。
+- **专门的谱面压力测试（未来独立开票）**：覆盖极端自制谱（越界轨、高密 SP 弯条、倒流折返、负秒音符等）的渲染/判定/音频联合压测，并按需评估在 CI 开发镜像中引入 `mesa-vulkan-drivers`（lavapipe）做软件离屏像素回归。

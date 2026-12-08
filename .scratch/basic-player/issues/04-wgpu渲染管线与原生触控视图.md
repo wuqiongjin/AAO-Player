@@ -7,29 +7,38 @@
 
 ## 目标
 
-打通 M0 垂直切片：在 RN 页面内切入全屏原生视图（Android `SurfaceView` / iOS `MTKView`），由 Rust `wgpu` 以 120Hz 渲染游戏场地、音符与滑条带体，并将原生多点触控事件直接送入 Rust 核心。
+打通 M0 垂直切片：在 RN 页面内切入全屏原生视图（Android `SurfaceView` / iOS `UIView`+`CAMetalLayer`），由 Rust `wgpu` 以 120Hz 渲染游戏场地、音符与滑条带体，并将原生多点触控事件直接送入 Rust 核心。
 
 ## 范围
 
 1. **原生视图与生命周期桥接（`modules/aao-engine-bridge`）**：
-   - Android 暴露 `SurfaceView` 句柄、iOS 暴露 `MTKView` / `CAMetalLayer` 给 `wgpu`，正确处理前后台切换、横屏左右 180° 翻转与退出销毁（零显存泄漏）。
-   - **Android 生命周期防崩与高刷护栏**：`surfaceDestroyed` 返回前必须**同步通知 Rust 销毁 `wgpu::Surface`**（保留 `Device/Queue` 与纹理以便回前台秒恢复，严禁在 `ANativeWindow` 释放后再 drop `Surface`）；显式向 Android `Surface`/窗口申请高刷（防国产机锁 60Hz）；`wgpu` 交换链设 `desired_maximum_frame_latency = 1`；进歌加载期预编译 Shader Pipeline（禁首帧懒编译掉帧）。
+   - Android 暴露 `SurfaceView` 句柄（`wgpu` `vulkan` 后端）、iOS 暴露 `UIView` 直挂 `CAMetalLayer`（`wgpu` `metal` 后端，配 `CADisplayLink` 120Hz `preferredFrameRateRange` 与 `CADisableMinimumFrameDurationOnPhone = true`，避免 `MTKView` 内部 drawable 生命周期与 `wgpu` 交换链冲突；Podspec 链接 `Metal` / `QuartzCore`），正确处理前后台切换、横屏左右 180° 翻转与退出销毁（零显存泄漏）。
+   - **双端生命周期防崩与高刷护栏**：
+     - Android `surfaceDestroyed` 与 iOS `willMove(toWindow: nil)` / `layoutSubviews`（`drawableSize` 变更）返回前都必须与 120Hz 打歌线程完成**同步暂停/销毁/重建握手**（严禁底层 `ANativeWindow` / `CAMetalLayer` 失效后才 drop `wgpu::Surface`）；
+     - 区分「前后台/180° 旋转重建 Surface」与「退出打歌页」：退出打歌页时 `join` 停掉打歌线程并释放 `Surface`、谱面与 BGM，但全局单例复用 `Device / Queue / Pipelines` 并按路径缓存纹理（换肤才替换），防安卓部分 Vulkan 驱动反复建毁 Device 显存泄漏并支持二次进歌秒开；
+     - iOS `CADisplayLink` 与 Android `Choreographer` 仅作轻量 VSync 唤醒信号器通知打歌线程取帧，**严禁在 UI 主线程回调里直接执行 `wgpu` 渲染**；Android 显式向 `Surface`/窗口申请高刷（防国产机锁 60Hz）；`wgpu` 交换链设 `desired_maximum_frame_latency = 1`；进歌加载期预编译 Shader Pipeline；
+     - 打歌页采用**真全屏沉浸式**（绕过 `SafeAreaView`、隐藏状态栏/导航栏），仅在布局/翻转变化时离散传入 `safe_insets_px` 供顶栏 HUD 避让刘海/挖孔/圆角。
    - **零逐帧跨桥红线**：Combo / 分数 / 生命 / 判定字全部在 Rust `wgpu` 内绘制，FFI 仅在离散生命周期事件（`Ready / Paused / Finished / Failed / Error`）回调 RN。
 2. **原生多点触控直通与线程边界**：
    - Android 采集 `MotionEvent`（含 `getHistoricalX/Y/EventTime` 高刷历史点，统一使用 `CLOCK_MONOTONIC` 口径的 `uptimeMillis` / API 34+ `eventTimeNanos`，严禁混用 `CLOCK_BOOTTIME`），iOS 采集 `UITouch`（含 coalesced touches，`mach_absolute_time` 同源时间戳）。
-   - 采用清晰三线程模型：UI 线程通过固定容量 **SPSC 无锁环形队列**直传 `TouchEvent` 到 120Hz 打歌线程（`aao-judge` 与 `aao-render` 同驻该线程，无大锁竞争），不经过 RN JS 线程。
+   - 统一 `TouchEvent` 坐标为视图**物理像素**（与 `surface_w × surface_h` 同系；iOS `UITouch.location(in:)` 乘 `contentScaleFactor`），保留原始 `(pointer_id, phase, x_px, y_px, host_time_ns)` 不提前离散成轨号以直接衔接票 05；
+   - 采用清晰三线程模型：UI 线程通过固定容量（**≥1024–2048 槽**，防 6–10 指 240Hz 历史点突发溢出）**SPSC 无锁环形队列**直传 `TouchEvent` 到 120Hz 打歌线程（`aao-judge` 与 `aao-render` 同驻该线程，无大锁竞争），不经过 RN JS 线程；同时将 `aao-audio` 文件解码移到 `Mutex<AudioEngine>` 锁外（仅短锁发 `Swap*` 命令），避免后台加载切包阻塞打歌线程触发键音。
 3. **手机与平板自适应场地几何**：
-   - 表演背景全屏 `cover`；核心轨道与判定线以设计面（`1334×750` 基准）按高度比例居中；支持动态参数：**轨宽缩放**、**判定线纵移**、**音符大小**、**镜像**；采用 `sonolus-bandori-engine` 分段接近公式（从第一天即消费 `TimeScaleTimeline` 产出的 `visual_distance`）。
+   - 表演背景全屏 `cover`（不留黑边）；核心轨道与判定线以设计面（`1334×750`）居中，**水平基线取 `scale_x = min(H/750, W/1334)`**（20:9 手机按屏高缩放，4:3 / 3:2 平板自动收束到屏宽内防 0/6 轨与场地图溢边），**判定线纵深保持按屏高 `laneHeight = 0.82 × H`**（保持消失点 `(centerX, 0)` 共线，场地图车道线与音符全段精确重合）。
+   - 支持动态参数：**轨宽缩放**、**判定线纵移**、**音符大小**、**镜像**（并顺手在渲染配置结构预留票 06 的 `slideOpacity`、`bgBrightness`、`simultaneousClickLines` 三个标量，默认 `0.8` / `1.0` / `true`）；采用 `sonolus-bandori-engine` 分段接近公式（从第一天即消费 `TimeScaleTimeline` 产出的 `visual_distance`）。
 4. **`wgpu` 渲染器与 WGSL 滑条带体**：
-   - 移植 AAO Editor `simBandGpu.ts` 的抗锯齿积分带体着色器为 WGSL，支持 SP 曲线与倒流折返分割；实现单键/滑键/技能键/方向键/双押线/判定反馈特效/Combo 与基础 HUD 批处理绘制。
-   - **批处理与零帧内分配**：预分配复用动态顶点/实例缓冲（帧循环零堆分配、`queue.write_buffer` 批提交，整帧控制在个位数 Draw Call）；同一条半透明滑条的相邻段共享精确顶点，避免 SP 密集弯条接缝处 alpha 叠加发暗。
+   - **非 sRGB 混合口径与 WGSL 滑条带体**：`wgpu` 表面格式统一剥离 sRGB 后缀（`Bgra8Unorm` / `Rgba8Unorm`），纹理按 `Rgba8Unorm` 上传，保持与官方游戏 / Canvas2D 一致的 sRGB 空间混合；移植 AAO Editor `simBandGpu.ts` 的抗锯齿积分带体着色器为 WGSL（1025×6 `R32Float` LUT 声明 `filterable: false` + `textureLoad` 兼容移动 GPU + `splitBandAtFolds` 折返切分 + 相邻段整数行中心归属零接缝），直接以标准 `SrcAlpha / OneMinusSrcAlpha` 绘制到主 RenderPass（同色/折返自叠与编辑器离屏口径数学等价，异色交叉为自然半透明透叠，省去移动端离屏带宽）；实现单键/滑键/技能键/方向键/双押线/判定反馈特效/长条按住环/Combo 与基础 HUD 批处理绘制。
+   - **O(1) 批处理、内置轻量字形与零帧内分配**：预分配复用动态顶点/实例缓冲（帧循环零堆分配、`queue.write_buffer` 批提交），按纹理槽合批使整帧保持 **O(1) 常数级 Draw Call**（约 12–18 次，不随音符/粒子数增长；不做过度设计的运行时动态装箱合图，仅将 1×1 白块 + 径向渐变圆 + 内置位图字形合入 1 张小纹理；精灵着色器支持 `source-atop` 染色模式直接吃 `particles.png`，省掉离屏染色缓存）。顶栏 HUD 外框/填充条/星流/暂停钮/`AUTO LIVE` 消费真实 `game-ui` 素材；官方缺失的顶栏 7 位分数数字、生命数字、`C/B/A/S/SS` 刻度字及调试 FPS/指数字由内置位图字形图集一次性上传，帧循环零分配、零 JS。
+   - **票 04 交互与验证驱动（票 05 判定核落地前）**：内置 **Auto 视觉回放模式**（按音频主时钟驱动过线特效、长条按住环、Combo、8 格判定字、分数条及可选 `auto_key_sound_events` 键音），并叠加**独立的多点触控实时视觉反馈**（SPSC 触控队列直接驱动轨道光束高亮、判定线触控指示与活跃指数字/FPS 调试角标），同票端到端验收整套渲染与 ≥6 指直传不吞键。
    - **首日消费真实素材**（2026-12-07 定案·用户）：直接用资源包里的真实皮肤图集与判定位图，禁止「占位纹理跑通后再换皮」——换皮会掩盖图集切图坐标、方向键墨迹缩进、`longNoteLine` / `simultaneous_line` 拼接、判定字八格布局（7 个文字区域 / 8 个逻辑判定字）这些真实差异。坐标一律取票 13 物化出的 `pack.json`，不在渲染层硬编码。
 
 ## 锁测 / 验证
 
-- 桌面 `wgpu` 离屏测试或单测锁住手机（20:9）与平板（4:3）几何投影、轨道映射与接近公式数值。
-- 图集消费锁：用真实皮肤包的 `pack.json` 断言精灵矩形全部落在图集边界内、方向键墨迹缩进生效、8 个逻辑判定字（`PERFECT` / `GREAT` / `GOOD` / `BAD` / `MISS` / `SLOW` / `FAST` / `AUTO`）均有可绘制坐标。
-- 真机（Android 120Hz 手机 + iPad/平板）加载一张本地 JSON 谱面与真实 BGM 实测：全程稳定满帧、多指（≥6 指）同时按下无吞键、反复进退打歌页 20 次无崩溃/显存上涨。
+- **双层自动化锁测**（不依赖容器内 Vulkan ICD）：
+  1. **无 GPU 必跑层**（`cargo test -p aao-render`）：锁住手机（20:9）与平板（4:3 / 3:2）几何投影、动态参数、轨道映射、`TimeScaleTimeline` 分段接近公式、带体折返切分与顶点生成；用 `wgpu` 内置 `naga` 静态解析校验全部 WGSL 着色器。
+  2. **图集消费锁**：用真实皮肤包与 `game-ui` 的 `pack.json` 断言精灵矩形全部落在图集边界内、方向键墨迹缩进生效、8 个逻辑判定字（`PERFECT` / `GREAT` / `GOOD` / `BAD` / `MISS` / `SLOW` / `FAST` / `AUTO`）均有可绘制坐标。
+  3. **`wgpu` 离屏渲染冒烟层**：自动探测可用 GPU/软件适配器并实际离屏出图断言；无适配器时显式跳过（设置 `AAO_REQUIRE_GPU=1` 时缺适配器硬失败）。
+- **真机实测（Android 120Hz 手机 + iPad/平板）**：Debug 测试媒体接入社区谱 **`150030`**（*Retribution ~ Cycle of Redemption ~*，Lv.35，含自定义音频，覆盖密集音符/方向键/滑条/SP/变速折返，除越界轨外全覆盖）与 `bgm001` 官谱对照（仅 Debug 嵌入，Release 闸门拦死）；实测全程稳定满帧、≥6 指同时按下无吞键、反复进退打歌页 20 次无崩溃/显存上涨。
 
 ## Comments
 
@@ -37,3 +46,19 @@
 
 - 判定字按 **8 个逻辑判定字** 验收（`PERFECT` / `GREAT` / `GOOD` / `BAD` / `MISS` / `SLOW` / `FAST` / `AUTO`）；图集实际是 7 个文字区域，`SLOW` 与 `FAST` 同区上下两格。
 - 坐标仍只从票 13 的 `pack.json` 读取，不在渲染层硬编码。
+
+### 2026-12-08 开工前对齐（用户定案 Q1–Q6）
+
+- **Q1 手机/平板几何口径（定案·用户 2026-12-08）**：表演背景全屏 `cover`；轨道水平基线取 `scale_x = min(H/750, W/1334)` 防 4:3/3:2 平板外轨溢边，判定线纵深保持按屏高 `0.82 × H`（保持消失点与场地图车道线严格重合），叠加轨宽缩放 / 判定线纵移 / 音符大小 / 镜像。
+- **Q2 交互与验证驱动（定案·用户 2026-12-08）**：票 05 判定核落地前，票 04 内置 Auto 视觉回放模式（过线特效、按住环、Combo、8 格判定字、分数条、可选自动键音），并叠加独立多指触控轨道光束 + 活跃指数字/FPS 调试角标。
+- **Q3 测试谱面（定案·用户 2026-12-08）**：压测谱采用 Bestdori 社区谱 **`150030`**（含音频，覆盖除越界轨外几乎全部复杂特性）+ `bgm001` 官谱对照，落 `.local-assets/test-media/`（仅 Debug 嵌入，Release 闸门拦截）。后续另开专门的「谱面压力测试」票覆盖越界轨与极限压测。
+- **Q4 顶栏 HUD 数字与文本（定案·用户 2026-12-08）**：外框/填充/星流/暂停/`AUTO LIVE` 走真实 `game-ui` 素材；官方缺失的顶栏分数数字、生命数字、`C/B/A/S/SS` 刻度字与调试数字走 Rust 内置轻量位图字形图集（加载期一次上传，帧循环零分配、零 JS）。
+- **Q5 带体合成与双端渲染后端（定案·用户 2026-12-08）**：WGSL 带体直接以 `SrcAlpha / OneMinusSrcAlpha` 绘制到主 RenderPass（保留 1025×6 LUT、抗锯齿积分、`splitBandAtFolds` 与零接缝行中心归属，省去移动端离屏带宽）；iOS 采用 `UIView` + `CAMetalLayer` + `CADisplayLink` 120Hz（并写入 `CADisableMinimumFrameDurationOnPhone = true`）；Android M0 先纯 `vulkan` 后端。
+- **Q6 票 03 收口与无 GPU 测试策略（定案·用户 2026-12-08）**：票 03 结票标 `resolved`；暂不在 `.ide/Dockerfile` 强制内置 `mesa-vulkan-drivers`（lavapipe），采用「无 GPU 必跑层（含 `naga` 着色器静态校验）+ 有适配器自动跑 `wgpu` 离屏层」双层锁测。
+
+### 2026-12-08 开工前自检补充（用户确认）
+
+- **色彩空间**：`wgpu` 表面格式剥离 sRGB 后缀（`Bgra8Unorm` / `Rgba8Unorm`），纹理按 `Rgba8Unorm` 上传，避免线性混合导致半透明带体与粒子发灰/偏亮。
+- **双端同步护栏与线程边界**：iOS `CAMetalLayer`（`willMove(toWindow: nil)` / `layoutSubviews` 改 `drawableSize`）与 Android `surfaceDestroyed` 对称做同步握手；`CADisplayLink` / `Choreographer` 只做 VSync 唤醒信号器不在主线程跑渲染；退歌 `join` 线程并释放 `Surface`/谱面/BGM，但单例复用 `Device/Queue/Pipelines` + 按路径缓存纹理防 20 次进退触发驱动泄漏。
+- **安全区、触控单位与锁解耦**：真全屏沉浸式打歌 + 离散传入 `safe_insets_px` 避让挖孔；`TouchEvent` 统一视图物理像素且保留原始数据，SPSC ≥1024–2048 槽；`aao-audio` 文件解码移到 `Mutex<AudioEngine>` 锁外防阻塞打歌线程。
+- **管线与兼容口径**：`R32Float` LUT 必须 `filterable: false` + `textureLoad`；Draw Call 目标调整为 O(1) 常数级（~12–18 次）避免过度设计运行时装箱；精灵着色器内置 `source-atop` 染色直吃 `particles.png`；渲染配置顺手预留 `slideOpacity` / `bgBrightness` / `simultaneousClickLines` 衔接票 06。

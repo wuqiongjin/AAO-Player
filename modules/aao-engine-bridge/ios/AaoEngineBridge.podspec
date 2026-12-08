@@ -17,7 +17,7 @@ Pod::Spec.new do |s|
 
   s.dependency 'ExpoModulesCore'
 
-  s.frameworks          = 'AudioToolbox', 'AVFoundation'
+  s.frameworks          = 'AudioToolbox', 'AVFoundation', 'Metal', 'QuartzCore'
   s.source_files        = 'AaoEngineBridge/**/*.{h,m,swift}'
   s.vendored_frameworks = 'Frameworks/AaoEngine.xcframework'
 

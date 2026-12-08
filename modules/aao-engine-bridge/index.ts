@@ -1,6 +1,12 @@
 import AaoEngineBridge from './src/AaoEngineBridgeModule';
 
 export type { AaoEngineBridgeNativeModule } from './src/AaoEngineBridgeModule';
+export {
+  AaoGameplayView,
+  type AaoGameplayViewProps,
+  type GameplayLifecycleEventPayload,
+  type GameplayLifecycleEventType,
+} from './src/AaoGameplayView';
 
 export const AudioKeySoundId = {
   Tap: 0,
@@ -16,6 +22,41 @@ export const AudioKeySoundId = {
 } as const;
 
 export type AudioKeySoundIdValue = (typeof AudioKeySoundId)[keyof typeof AudioKeySoundId];
+
+export const RuleProfileCode = {
+  Aao: 0,
+  BestdoriStandard: 1,
+} as const;
+
+export type RuleProfileCodeValue = (typeof RuleProfileCode)[keyof typeof RuleProfileCode];
+
+export interface RenderConfig {
+  noteSpeed: number;
+  noteSize: number;
+  laneWidthScale: number;
+  judgementLineYOffset: number;
+  mirror: boolean;
+  autoPlay: boolean;
+  autoKeySounds: boolean;
+  showDebugHud: boolean;
+  slideOpacity: number;
+  bgBrightness: number;
+  simultaneousClickLines: boolean;
+}
+
+export const DEFAULT_RENDER_CONFIG: RenderConfig = {
+  noteSpeed: 9.5,
+  noteSize: 1.0,
+  laneWidthScale: 1.0,
+  judgementLineYOffset: 0.0,
+  mirror: false,
+  autoPlay: true,
+  autoKeySounds: true,
+  showDebugHud: true,
+  slideOpacity: 0.8,
+  bgBrightness: 1.0,
+  simultaneousClickLines: true,
+};
 
 export interface AudioStatus {
   backendName: string;
@@ -67,20 +108,14 @@ export function setUserOffsetMs(offsetMs: number): void {
   AaoEngineBridge.audioSetUserOffsetMs(offsetMs);
 }
 
-/**
- * Loads one real key-sound sample from a local filesystem path (decoded/resampled natively).
- * Pass an empty string to clear the slot (silent). Never passes audio bytes over the bridge.
- */
 export function loadKeySound(id: AudioKeySoundIdValue, path: string): Promise<boolean> {
   return AaoEngineBridge.audioLoadKeySound(id, path);
 }
 
-/** Loads the optional slide-hold loop sample; empty string keeps the channel silent. */
 export function loadSlideHoldLoop(path: string): Promise<boolean> {
   return AaoEngineBridge.audioLoadSlideHoldLoop(path);
 }
 
-/** Loads a BGM file from a local path and returns its duration in seconds (negative on error). */
 export function loadBgm(path: string): Promise<number> {
   return AaoEngineBridge.audioLoadBgm(path);
 }
@@ -93,7 +128,6 @@ export function pauseBgm(): void {
   AaoEngineBridge.audioPause();
 }
 
-/** Seeks the master clock/BGM; `bgmGateSec > 0` keeps BGM silent until that song time. */
 export function seekBgm(songTimeSec: number, bgmGateSec = 0): void {
   AaoEngineBridge.audioSeek(songTimeSec, bgmGateSec);
 }
@@ -118,10 +152,33 @@ export function getAudioStatus(): AudioStatus {
   return JSON.parse(AaoEngineBridge.audioGetStatusJson()) as AudioStatus;
 }
 
-/**
- * 把构建期嵌入的 `aao-packs/` 复制到应用私有目录，返回 `packs/bundled` 绝对路径。
- * 未嵌入素材（release 且未开 AAO_EMBED_ASSETS）时返回空串。
- */
 export function ensureBundledPacks(): Promise<string> {
   return AaoEngineBridge.ensureBundledPacks();
+}
+
+export function startRenderSession(): boolean {
+  return AaoEngineBridge.renderSessionStart();
+}
+
+export function stopRenderSession(): void {
+  AaoEngineBridge.renderSessionStop();
+}
+
+export function loadRenderPacks(packs: object): Promise<boolean> {
+  return AaoEngineBridge.renderLoadPacksJson(JSON.stringify(packs));
+}
+
+export function loadRenderChartFile(
+  chartPath: string,
+  ruleProfile: RuleProfileCodeValue = RuleProfileCode.Aao,
+): Promise<boolean> {
+  return AaoEngineBridge.renderLoadChartFile(chartPath, ruleProfile);
+}
+
+export function clearRenderChart(): void {
+  AaoEngineBridge.renderClearChart();
+}
+
+export function updateRenderConfig(config: RenderConfig): boolean {
+  return AaoEngineBridge.renderUpdateConfigJson(JSON.stringify(config));
 }

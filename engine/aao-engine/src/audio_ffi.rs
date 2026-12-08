@@ -3,15 +3,46 @@
 use core::ffi::c_char;
 use std::ffi::{CStr, CString};
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
-use aao_audio::{AudioEngine, IosSessionMetrics, KeySoundId, PlaybackRateMode};
+use aao_audio::{AudioEngine, ClockAnchor, ClockAnchorSlot, IosSessionMetrics, KeySoundId, PlaybackRateMode, decode_audio_file};
 
 static AUDIO_ENGINE: OnceLock<Mutex<AudioEngine>> = OnceLock::new();
 
 fn with_engine<R>(f: impl FnOnce(&mut AudioEngine) -> R) -> Option<R> {
     let lock = AUDIO_ENGINE.get_or_init(|| Mutex::new(AudioEngine::new()));
     lock.lock().ok().map(|mut guard| f(&mut guard))
+}
+
+/// Returns the shared lock-free clock anchor slot owned by the global `AudioEngine`.
+pub fn audio_clock_anchor_slot() -> Arc<ClockAnchorSlot> {
+    with_engine(|engine| engine.anchor_slot()).unwrap_or_else(|| Arc::new(ClockAnchorSlot::new()))
+}
+
+/// Reads the current audio clock anchor (lock-free when hardware-backed, short lock otherwise).
+pub fn audio_clock_snapshot() -> ClockAnchor {
+    with_engine(|engine| engine.clock_anchor()).unwrap_or_default()
+}
+
+/// Fast non-blocking trigger path used by the 120Hz gameplay thread.
+pub fn audio_trigger_key_sound_spec(spec: aao_chart::KeySoundSpec, gain: f32) {
+    let slot = match spec.kind {
+        aao_chart::KeySoundKind::Tap => KeySoundId::Tap,
+        aao_chart::KeySoundKind::Flick => KeySoundId::Flick,
+        aao_chart::KeySoundKind::Skill => KeySoundId::Skill,
+        aao_chart::KeySoundKind::Slide => KeySoundId::Slide,
+        aao_chart::KeySoundKind::Directional => match spec.tier {
+            2 => KeySoundId::Directional2,
+            3 => KeySoundId::Directional3,
+            _ => KeySoundId::Directional1,
+        },
+    };
+    let _ = with_engine(|engine| engine.trigger_key_sound(slot, gain));
+}
+
+/// Updates the dedicated slide-hold loop channel from the gameplay thread.
+pub fn audio_set_slide_hold_loop_active(active: bool) {
+    let _ = with_engine(|engine| engine.set_slide_hold_loop(active));
 }
 
 /// Serializes the current audio stream diagnostics and `ClockAnchor` as a compact JSON string.
@@ -157,16 +188,21 @@ pub unsafe extern "C" fn aao_audio_load_key_sound(id: u8, path: *const c_char) -
     let Ok(path) = (unsafe { c_path(path) }) else {
         return -3;
     };
-    let result = with_engine(|engine| match &path {
-        Some(path) => engine.load_key_sound_file(slot, path).is_ok(),
+    match path {
         None => {
-            engine.clear_key_sound(slot);
-            true
+            let _ = with_engine(|engine| engine.clear_key_sound(slot));
+            0
         }
-    });
-    match result {
-        Some(true) => 0,
-        _ => -1,
+        Some(path) => {
+            // Decode and resample outside Mutex<AudioEngine> so 120Hz gameplay key-sound triggers never block.
+            let target_sr = with_engine(|engine| engine.output_sample_rate()).unwrap_or(48_000);
+            let Ok(buffer) = decode_audio_file(&path, target_sr) else {
+                return -1;
+            };
+            with_engine(|engine| engine.swap_key_sound_buffer(slot, Some(buffer)))
+                .map(|_| 0)
+                .unwrap_or(-1)
+        }
     }
 }
 
@@ -179,16 +215,20 @@ pub unsafe extern "C" fn aao_audio_load_slide_hold_loop(path: *const c_char) -> 
     let Ok(path) = (unsafe { c_path(path) }) else {
         return -1;
     };
-    let result = with_engine(|engine| match &path {
-        Some(path) => engine.load_slide_hold_loop_file(path).is_ok(),
+    match path {
         None => {
-            engine.clear_slide_hold_loop();
-            true
+            let _ = with_engine(|engine| engine.clear_slide_hold_loop());
+            0
         }
-    });
-    match result {
-        Some(true) => 0,
-        _ => -1,
+        Some(path) => {
+            let target_sr = with_engine(|engine| engine.output_sample_rate()).unwrap_or(48_000);
+            let Ok(buffer) = decode_audio_file(&path, target_sr) else {
+                return -1;
+            };
+            with_engine(|engine| engine.swap_slide_hold_loop_buffer(Some(buffer)))
+                .map(|_| 0)
+                .unwrap_or(-1)
+        }
     }
 }
 
@@ -202,7 +242,11 @@ pub unsafe extern "C" fn aao_audio_load_bgm(path: *const c_char) -> f64 {
     let Ok(Some(path)) = (unsafe { c_path(path) }) else {
         return -1.0;
     };
-    with_engine(|engine| engine.load_bgm_file(&path).unwrap_or(-1.0)).unwrap_or(-1.0)
+    let target_sr = with_engine(|engine| engine.output_sample_rate()).unwrap_or(48_000);
+    let Ok(buffer) = decode_audio_file(&path, target_sr) else {
+        return -1.0;
+    };
+    with_engine(|engine| engine.swap_bgm_buffer(Some(buffer))).unwrap_or(-1.0)
 }
 
 #[unsafe(no_mangle)]
