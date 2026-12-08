@@ -53,6 +53,20 @@ jobs:
       - name: Build Rust iOS XCFramework
         run: bash scripts/build/build-rust-ios.sh --profile release --device-only
 
+      - name: Prepare iOS build
+        env:
+          ASSETS_TOKEN: ${{ secrets.ASSETS_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_REF_TYPE}" != tag ]; then
+            node scripts/assets-sync.mjs
+            node scripts/dev/materialize-packs.mjs
+            node scripts/dev/fetch-test-bgm.mjs
+            echo 'AAO_XCODE_CONFIG=Debug' >> "$GITHUB_ENV"
+          else
+            echo 'AAO_XCODE_CONFIG=Release' >> "$GITHUB_ENV"
+          fi
+
       - name: Expo Prebuild (iOS)
         run: npx expo prebuild --platform ios --no-install
 
@@ -66,7 +80,7 @@ jobs:
           xcodebuild \
             -workspace ios/AAOPlayer.xcworkspace \
             -scheme AAOPlayer \
-            -configuration Release \
+            -configuration "${AAO_XCODE_CONFIG}" \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build/DerivedData \
@@ -79,7 +93,7 @@ jobs:
       - name: Package and verify unsigned IPA
         run: |
           set -euo pipefail
-          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/AAOPlayer.app"
+          APP_PATH="build/DerivedData/Build/Products/${AAO_XCODE_CONFIG}-iphoneos/AAOPlayer.app"
           test -d "$APP_PATH"
           test -f "$APP_PATH/Info.plist"
           test -f "$APP_PATH/AAOPlayer"
