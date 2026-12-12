@@ -8,8 +8,9 @@
 //!   The tablet lane ratio equals `154 / 1334`, i.e. the design surface laid out 1:1.
 //! - Lane lines still converge on the vanishing point `(center_x, 0)` so `bg_line_rhythm.png`
 //!   (which has the 7-lane dividers baked in) stays collinear with note paths at every approach `A`.
-//! - Field image height follows the texture's real aspect (`1160 x 610`), never the judgement line
-//!   position, so the baked lane lines never shear; play line height follows its own texture aspect.
+//! - Field image spans from that vanishing point down to the judgement line, so the baked dividers
+//!   stay collinear with note paths at every approach `A`; play line height follows its own texture
+//!   aspect.
 //! - Approach formula matches `sonolus-bandori-engine` piecewise duration and consumes
 //!   `TimeScaleTimeline`'s `visual_distance` from day 1.
 
@@ -39,8 +40,6 @@ pub const LANE_RATIO_W_PHONE: f32 = 0.0872;
 /// tier narrows lanes below the design ratio, so a design-surface-relative field image would be ~6%
 /// too wide there. On tablets the two definitions coincide.
 pub const FIELD_IMAGE_LANE_SPAN: f32 = 1160.0 / (LANE_DESIGN_W * SIM_LANES as f32);
-/// `bg_line_rhythm.png` native aspect (`h / w`).
-pub const FIELD_IMAGE_ASPECT: f32 = 610.0 / 1160.0;
 /// Play line width in units of the 7-lane span (`1800 / (7 × 154)`).
 pub const PLAY_LINE_LANE_SPAN: f32 = 1800.0 / (LANE_DESIGN_W * SIM_LANES as f32);
 /// Fallback aspect (`h / w`) when the play line texture dimensions are unknown.
@@ -235,21 +234,18 @@ impl FieldMetrics {
         }
     }
 
-    /// Field image (`bg_line_rhythm.png`) rect: centered horizontally, bottom pinned to judgement line.
+    /// Field image (`bg_line_rhythm.png`) rect: centered horizontally, apex on the note vanishing
+    /// point `(center_x, 0)`, bottom pinned to the judgement line.
     ///
-    /// Height always follows the texture's own aspect so the lane dividers baked into the image stay
-    /// collinear with note paths; the judgement line never stretches it. Width follows the 7-lane
-    /// span, so widening lanes can legitimately push the image past the viewport edges, and pulling
-    /// the line up can clip the apex — both are harmless because the image converges to a point there.
-    pub fn field_image_rect_for(&self, tex_w: u32, tex_h: u32) -> ScreenRect {
-        let w = FIELD_IMAGE_LANE_SPAN * SIM_LANES as f32 * self.lane_width;
-        let h = (w * texture_aspect(tex_w, tex_h, FIELD_IMAGE_ASPECT)).max(1.0);
-        ScreenRect::new(self.center_x - w * 0.5, self.lane_height - h, w, h)
-    }
-
-    /// Field image rect using the native `1160 x 610` aspect.
+    /// The 7-lane dividers are baked into the texture and converge at its top-edge center, i.e. the
+    /// note-path vanishing point. They only stay collinear with the rendered note paths while that
+    /// apex sits exactly on `y = 0`, so the height is the judgement-line depth and the image is
+    /// stretched vertically instead of following its native `1160 x 610` aspect. Width follows the
+    /// 7-lane span, so widening lanes can legitimately push the image past the viewport edges.
     pub fn field_image_rect(&self) -> ScreenRect {
-        self.field_image_rect_for(0, 0)
+        let w = FIELD_IMAGE_LANE_SPAN * SIM_LANES as f32 * self.lane_width;
+        let h = self.lane_height.max(1.0);
+        ScreenRect::new(self.center_x - w * 0.5, 0.0, w, h)
     }
 
     /// Judgement play line (`game_play_line.png`) rect: centered on the judgement line, height from

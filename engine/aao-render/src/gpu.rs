@@ -834,7 +834,7 @@ pub fn render_offscreen_rgba8(
         config,
         SafeInsetsPx::default(),
         &touches,
-        FrameTelemetry { fps: 120.0, now_sec, is_playing: true },
+        FrameTelemetry { fps: 120.0, now_sec, is_playing: true, ..Default::default() },
     );
 
     ctx.render_to_view(&view, width, height, config, &band_verts, &scene);

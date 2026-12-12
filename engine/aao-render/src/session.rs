@@ -1,6 +1,6 @@
 //! Dedicated 120Hz gameplay loop thread, synchronous surface lifecycle handshake, and VSync wakeup.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
@@ -73,18 +73,41 @@ pub struct VsyncSignal {
     pending: AtomicBool,
     lock: Mutex<()>,
     cvar: Condvar,
+    origin: Instant,
+    /// Timestamp of the previous `notify()` in nanoseconds since `origin`.
+    last_notify_ns: AtomicU64,
+    /// Measured gap between the last two `notify()` calls.
+    interval_ns: AtomicU64,
 }
 
 impl VsyncSignal {
     fn new() -> Self {
-        Self { pending: AtomicBool::new(false), lock: Mutex::new(()), cvar: Condvar::new() }
+        Self {
+            pending: AtomicBool::new(false),
+            lock: Mutex::new(()),
+            cvar: Condvar::new(),
+            origin: Instant::now(),
+            last_notify_ns: AtomicU64::new(0),
+            interval_ns: AtomicU64::new(0),
+        }
     }
 
     #[inline]
     pub fn notify(&self) {
+        let now_ns = self.origin.elapsed().as_nanos() as u64;
+        let prev_ns = self.last_notify_ns.swap(now_ns, Ordering::Relaxed);
+        if prev_ns > 0 && now_ns > prev_ns {
+            self.interval_ns.store(now_ns - prev_ns, Ordering::Relaxed);
+        }
         self.pending.store(true, Ordering::Release);
         let _guard = self.lock.lock();
         self.cvar.notify_one();
+    }
+
+    /// Real display-link period (8.3 ms at 120 Hz, 16.7 ms at 60 Hz), or `0.0` before the first tick.
+    #[inline]
+    pub fn display_link_ms(&self) -> f32 {
+        self.interval_ns.load(Ordering::Relaxed) as f32 / 1_000_000.0
     }
 
     fn wait_timeout(&self, max_wait: Duration) {
@@ -270,9 +293,13 @@ fn gameplay_thread_main(
     let mut finished_emitted = false;
     let mut hold_loop_active = false;
     let mut fps_smoothed = 60.0f32;
+    let mut work_ms = 0.0f32;
+    let mut wait_ms = 0.0f32;
+    let mut dl_ms = 0.0f32;
     let mut last_frame_instant = Instant::now();
 
     loop {
+        let frame_start = Instant::now();
         let mut should_exit = false;
         while let Ok(cmd) = cmd_rx.try_recv() {
             match cmd {
@@ -428,7 +455,14 @@ fn gameplay_thread_main(
                     config,
                     safe_insets,
                     &touches,
-                    FrameTelemetry { fps: fps_smoothed, now_sec, is_playing: anchor.is_playing },
+                    FrameTelemetry {
+                        fps: fps_smoothed,
+                        now_sec,
+                        is_playing: anchor.is_playing,
+                        display_link_ms: dl_ms,
+                        work_ms,
+                        wait_ms,
+                    },
                 );
 
                 match surf.surface.get_current_texture() {
@@ -458,7 +492,16 @@ fn gameplay_thread_main(
             }
         }
 
+        let wait_start = Instant::now();
         vsync.wait_timeout(if attached.is_some() { Duration::from_millis(16) } else { Duration::from_millis(32) });
+        // Split each iteration into CPU work vs. vsync blocking so the HUD can tell "the display is
+        // ticking at 60" apart from "we are too slow to keep up with 120".
+        work_ms = work_ms * 0.9 + (wait_start - frame_start).as_secs_f32() * 100.0;
+        wait_ms = wait_ms * 0.9 + wait_start.elapsed().as_secs_f32() * 100.0;
+        let measured_dl = vsync.display_link_ms();
+        if measured_dl > 0.0 {
+            dl_ms = if dl_ms > 0.0 { dl_ms * 0.9 + measured_dl * 0.1 } else { measured_dl };
+        }
     }
 }
 

@@ -63,10 +63,10 @@ fn tracks_and_field_stay_inside_viewport_on_phone_and_tablet() {
             field.x >= -1.0 && field.right() <= w as f32 + 1.0,
             "{w}x{h} field overflow: {field:?}"
         );
-        assert!(field.y >= -1.0, "{w}x{h} field apex leaves the viewport: {field:?}");
+        assert!(field.y.abs() < 1e-3, "{w}x{h} field apex off the vanishing point: {field:?}");
         assert!(
-            (field.h / field.w - 610.0 / 1160.0).abs() < 1e-4,
-            "{w}x{h} field aspect drifted from the native 1160x610"
+            (field.bottom() - m.lane_height).abs() < 1e-3,
+            "{w}x{h} field bottom off the judgement line: {field:?}"
         );
         let line = m.play_line_rect();
         assert!(line.w > 0.0 && line.h > 0.0, "{w}x{h} play line degenerate: {line:?}");
@@ -77,55 +77,66 @@ fn tracks_and_field_stay_inside_viewport_on_phone_and_tablet() {
     }
 }
 
-/// The field image has the 7-lane dividers baked in, so its height must follow the texture aspect
-/// and never the judgement line position.
+/// The field image has the 7-lane dividers baked in: they run from the texture's top-edge center
+/// (`580, 0`, i.e. the note vanishing point) down to `x = 41 + 154 * (i + 1)` at its bottom edge.
+/// The rect must therefore keep that apex on `(center_x, 0)` and pin its bottom to the judgement
+/// line; scaling by the native `1160 x 610` aspect drops the apex below `y = 0` and every divider
+/// drifts off the note path at intermediate approach factors.
 #[test]
-fn field_image_keeps_texture_aspect_and_never_shears_with_the_line() {
+fn field_image_dividers_stay_collinear_with_note_paths() {
     let cfg = RenderConfig::default();
-    let ipad = FieldMetrics::compute(2388, 1668, cfg);
-    let native = ipad.field_image_rect_for(1160, 610);
-    assert!((native.h / native.w - 610.0 / 1160.0).abs() < 1e-4);
-    assert!((native.bottom() - ipad.lane_height).abs() < 1e-3, "field bottom must pin to line");
-    // The image is `1160` wide over a `7 × 154` lane span; anything else puts the baked dividers
-    // off the rendered note paths. Must hold on both tiers.
-    for m in [ipad, FieldMetrics::compute(2400, 1080, cfg), FieldMetrics::compute(2160, 1440, cfg)] {
-        let rect = m.field_image_rect_for(1160, 610);
-        let lane_span = 7.0 * m.lane_width;
+    for m in [
+        FieldMetrics::compute(2388, 1668, cfg), // iPad Pro 11"
+        FieldMetrics::compute(2048, 1536, cfg), // 4:3 tablet
+        FieldMetrics::compute(2160, 1440, cfg), // 3:2 tablet
+        FieldMetrics::compute(2400, 1080, cfg), // 20:9 phone
+        FieldMetrics::compute(2556, 1179, cfg), // iPhone 14 Pro
+    ] {
+        let rect = m.field_image_rect();
+        assert!(rect.y.abs() < 1e-3, "{:?} field apex must sit on the vanishing point", m.tier);
         assert!(
-            (rect.w / lane_span - 1160.0 / 1078.0).abs() < 1e-4,
-            "field/lane span mismatch on {:?}: {} vs {}",
-            m.tier,
-            rect.w,
-            lane_span * 1160.0 / 1078.0
+            (rect.bottom() - m.lane_height).abs() < 1e-3,
+            "{:?} field bottom must pin to the judgement line",
+            m.tier
         );
+        // Width anchored to the `7 × 154` lane span of the baked texture.
+        assert!(
+            (rect.w / (7.0 * m.lane_width) - 1160.0 / 1078.0).abs() < 1e-4,
+            "{:?} field/lane span mismatch: {}",
+            m.tier,
+            rect.w
+        );
+
+        let tex_to_screen = rect.w / 1160.0;
+        for a in [0.05f32, 0.2, 0.5, 0.8, 1.0] {
+            // Divider `i` sits between lanes `i` and `i + 1` for `i in 0..=5`.
+            for boundary in 0..6usize {
+                let tex_x_bottom = 41.0 + 154.0 * (boundary as f32 + 1.0);
+                let tex_x = 580.0 + (tex_x_bottom - 580.0) * a;
+                let image_x = rect.x + tex_x * tex_to_screen;
+                let note_x = m.center_x + (boundary as f32 - 2.5) * m.lane_width * a;
+                assert!(
+                    (image_x - note_x).abs() < 0.5,
+                    "{:?} a={a} divider {boundary}: image {image_x} vs note {note_x}",
+                    m.tier
+                );
+            }
+        }
     }
+}
 
-    // Same width, different judgement line depth -> same size, only translated.
-    let moved = FieldMetrics::compute(
-        2388,
-        1668,
-        RenderConfig { judgement_line_y: Some(0.70), ..RenderConfig::default() },
-    );
-    let moved_rect = moved.field_image_rect_for(1160, 610);
-    assert!((moved_rect.w - native.w).abs() < 1e-3);
-    assert!((moved_rect.h - native.h).abs() < 1e-3);
-    assert!((native.bottom() - moved_rect.bottom() - (ipad.lane_height - moved.lane_height)).abs() < 1e-3);
-
-    // Aspect comes from the texture, not from the constant: 1 of the 33 official skins is 608 tall.
-    let variant = ipad.field_image_rect_for(1160, 608);
-    assert!((variant.h / variant.w - 608.0 / 1160.0).abs() < 1e-4);
-    assert!((variant.h - native.h).abs() > 1.0, "608-tall skin must not reuse the 610 constant");
-
-    // Play line height follows its own texture aspect.
+/// Play line height follows its own texture aspect (official skins range 18–186 px tall).
+#[test]
+fn play_line_height_follows_texture_aspect() {
+    let ipad = FieldMetrics::compute(2388, 1668, RenderConfig::default());
     let tall = ipad.play_line_rect_for(1800, 186);
     let short = ipad.play_line_rect_for(1800, 18);
     assert!((tall.h / short.h - 186.0 / 18.0).abs() < 1e-2);
     assert!((tall.w - short.w).abs() < 1e-3);
 }
 
-/// Slider extremes must keep the field image glued to the lane span and the judgement line; the
-/// image is allowed to run past the viewport edges (widened lanes make that unavoidable), and its
-/// apex may clip when the line is pulled near the top.
+/// Slider extremes must keep the field image glued to the lane span, the note vanishing point and
+/// the judgement line; the image may run past the viewport's left/right edges when lanes widen.
 #[test]
 fn slider_extremes_keep_field_glued_to_lanes_and_line() {
     let cfg = RenderConfig::default();
@@ -147,6 +158,8 @@ fn slider_extremes_keep_field_glued_to_lanes_and_line() {
                     "{w}x{h} L{line_y} W{lw} field/lane span desync"
                 );
                 assert!((f.bottom() - m.lane_height).abs() < 1e-3);
+                assert!(f.y.abs() < 1e-3, "{w}x{h} L{line_y} W{lw} field apex off the vanishing point");
+                assert!((f.h - m.lane_height).abs() < 1e-3);
                 assert!(
                     (f.x + f.w * 0.5 - m.center_x).abs() < 1e-3,
                     "{w}x{h} L{line_y} W{lw} field not centered"

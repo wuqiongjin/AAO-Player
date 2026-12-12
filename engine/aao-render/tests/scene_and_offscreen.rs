@@ -64,7 +64,7 @@ fn scene_batcher_keeps_o1_draw_calls_even_on_dense_stress_chart_150030() {
         cfg,
         SafeInsetsPx { left: 80.0, top: 0.0, right: 40.0, bottom: 24.0 },
         &touches,
-        FrameTelemetry { fps: 120.0, now_sec: sample_time, is_playing: true },
+        FrameTelemetry { fps: 120.0, now_sec: sample_time, is_playing: true, ..Default::default() },
     );
 
     let dc = scene.draw_call_count(!band_verts.is_empty());

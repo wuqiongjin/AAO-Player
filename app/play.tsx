@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -51,6 +51,9 @@ const TEST_CHARTS: Record<TestChartId, { label: string; chartRel: string; bgmRel
 export default function GameplayScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { width: viewportW, height: viewportH } = useWindowDimensions();
+  // Tier default mirrors `StageTier::from_size` (`W / H >= 1.75` -> phone).
+  const autoLineRatio = viewportW / Math.max(1, viewportH) >= 1.75 ? 0.777 : 0.758;
   const [sessionReady] = useState<boolean>(() => {
     startAudio();
     return startRenderSession();
@@ -367,13 +370,12 @@ export default function GameplayScreen() {
                 <Text style={styles.rowLabel}>
                   判定线{' '}
                   {config.judgementLineY == null
-                    ? '自动'
+                    ? `自动(${Math.round(autoLineRatio * 100)}%)`
                     : `${Math.round(config.judgementLineY * 100)}%`}
                 </Text>
                 {[
                   { label: '自动', value: null },
                   { label: '70%', value: 0.7 },
-                  { label: '76%', value: 0.76 },
                   { label: '78%', value: 0.78 },
                   { label: '82%', value: 0.82 },
                 ].map((opt) => {

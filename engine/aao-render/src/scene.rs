@@ -224,6 +224,12 @@ pub struct FrameTelemetry {
     pub fps: f32,
     pub now_sec: f64,
     pub is_playing: bool,
+    /// Real `CADisplayLink` period in ms (8.3 at 120 Hz, 16.7 at 60 Hz); `0.0` before the first tick.
+    pub display_link_ms: f32,
+    /// CPU-side time spent building and submitting one frame.
+    pub work_ms: f32,
+    /// Time blocked waiting for the next vsync notification.
+    pub wait_ms: f32,
 }
 
 pub struct SceneFrame {
@@ -296,11 +302,10 @@ impl SceneFrame {
         }
 
         if tex_dims.loaded[TextureSlot::Field as usize] {
-            let (fw, fh) = tex_dims.dims[TextureSlot::Field as usize];
             self.pre_band.push_quad(
                 TextureSlot::Field,
                 BlendKind::Alpha,
-                metrics.field_image_rect_for(fw, fh),
+                metrics.field_image_rect(),
                 FULL_UV,
                 [1.0, 1.0, 1.0, 1.0],
                 0,
@@ -1053,11 +1058,11 @@ impl SceneFrame {
         if config.show_debug_hud {
             let dbg_h = (metrics.surface_h * 0.024).clamp(12.0, 22.0);
             let dbg_x = insets.left + 20.0;
-            let dbg_y = metrics.surface_h - insets.bottom - dbg_h * 2.8;
+            let dbg_y = metrics.surface_h - insets.bottom - dbg_h * 3.2;
             self.post_band.push_quad(
                 TextureSlot::Procedural,
                 BlendKind::Alpha,
-                ScreenRect::new(dbg_x - 8.0, dbg_y - 6.0, dbg_h * 42.0, dbg_h * 2.4),
+                ScreenRect::new(dbg_x - 8.0, dbg_y - 6.0, dbg_h * 42.0, dbg_h * 2.9),
                 WHITE_UV,
                 [0.03, 0.05, 0.10, 0.72],
                 0,
@@ -1081,6 +1086,17 @@ impl SceneFrame {
                 now_sec,
             );
             self.post_band.push_bitmap_text(&self.text_buf, dbg_x, dbg_y + dbg_h * 0.35, dbg_h, [0.72, 0.96, 1.0, 0.95], false);
+
+            // Frame pacing split: `DL` is the display-link cadence the OS actually delivered.
+            self.text_buf.clear();
+            let _ = write!(
+                &mut self.text_buf,
+                "DL:{:4.1} WORK:{:4.1} WAIT:{:4.1}",
+                telemetry.display_link_ms,
+                telemetry.work_ms,
+                telemetry.wait_ms,
+            );
+            self.post_band.push_bitmap_text(&self.text_buf, dbg_x, dbg_y + dbg_h * 1.55, dbg_h, [0.72, 0.96, 1.0, 0.95], false);
         }
     }
 
