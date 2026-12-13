@@ -115,3 +115,15 @@
 - 平板档可用「1334×750 设计面等比缩放 + 整面垂直居中、线在设计 y=615」复现到 1 px；**手机档（iPhone 14 Pro 录屏帧 0.7698 H / 8.61% W + 国服安卓原生两帧 0.7845 H / 8.82% W）与该模型冲突**，说明官方是手机 / 平板两套布局。
 - 定案口径（用户 2026-12-09）：`W/H < 1.75` 用 `0.758 H / 11.56% W`，否则用 `0.777 H / 8.72% W`；纵移改绝对值、轨宽乘数收窄。实现与锁测见 [票 14](./14-官方打歌画面几何标定与判定线基准修正.md)；实测数据与方法见 [官方打歌画面几何实测](../../../docs/research/official-stage-geometry.md)。
 - 连带发现（同票 14 一并修）：`PLAY_LINE_ASPECT = 38/1800` 写死，而 33 张官方 play line 高度 18–186 px 不等；`field_image_rect` 高度由 `lane_height` 推导导致场地图纵向拉伸，进而使贴图内烘焙的车道线与音符轨迹错位。
+
+
+### 2026-12-13 Android ColorOS `VRR [OTI-HW]` 静置降 60Hz 根因确认与 Android 15 加固
+
+- **真机复现与机制实锤（OnePlus PGP110，Android 15 / ColorOS 15）**：
+  - `dumpsys SurfaceFlinger` 确认 `SurfaceView[com.aao.player/com.aao.player.MainActivity](BLAST)` 已正确带 `Frame Rate (Explicit): 120.00 Exact SeamedAndSeamless`，`displayManagerPolicy` 也锁定 `[120.00 Hz, 120.00 Hz]`。
+  - `/my_product/etc/oplus_vrr_config.json` 与 `/system/framework/oplus-services.jar`（`OPlusExternalRefreshRateManager.handleTouchIdleState`）证实：ColorOS 的 `VRR [OTI-HW]` 仅对硬编码 `blacklist` 包名、非 0/1 ADFR 策略或系统权限 `notifyDisableOtiMode` 暂停；`android:appCategory="game"` 既不会触发 `TouchIdleShouldPause`，还会因设备属性 `ro.surface_flinger.game_default_frame_rate_override=60` 在 Android 15 `GameManagerService` 中挂载 `GameFrameRateOverrides={uid, 0 60}`（打歌页靠 `Surface.setFrameRate(120f)` 覆盖）。
+  - 此前 `419baf3` 验收未复现是因为低亮度下（`< 4015`，如 `1501`）`TouchIdleHwBacklightEnough=false`，`VRR [OTI-HW]` 走 `isStateReady 0 -> keep rate`；当屏幕亮度 `>= 4015`（满亮度 `8187` 下约 49%）且无触控输入超过 `3500ms` 时，`VRR [OTI-HW]` 会绕过 AOSP `DisplayModeDirector` 与 `Surface.setFrameRate`，直接调用 `DisplayModeController::setDesiredMode(60.00 Hz)` 降频（下次触控 `ACTION_DOWN` 立即在下一帧恢复 `120.00 Hz`；音频与触控判定时钟均走 `CLOCK_MONOTONIC`，不受显示降帧影响）。
+- **验证结论与取舍**：
+  - 实测在 Android 15 真机叠加 `preferredMinDisplayRefreshRate`、`setFrameRatePowerSavingsBalanced(false)`、`View.REQUESTED_FRAME_RATE_CATEGORY_HIGH`、`GameManager.setGameState(MODE_GAMEPLAY_UNINTERRUPTIBLE)` 与 `android:allowGameFpsOverride="false"` 后，均无法阻止 ColorOS 固件层 `VRR [OTI-HW]` 在高亮度静置 3.5 秒后切回 60Hz；
+  - 不采用脱离 `Choreographer` + `PresentMode::Mailbox` 空刷 120fps 的伪方案（硬件刷新率仍为 60Hz，只会导致 HUD 虚报 `FPS: 120`、功耗翻倍与呈现抖动）。
+- **本轮工程加固（`AaoGameplayView.kt`）**：保留 `Choreographer` + `PresentMode::AutoVsync`，并在 API 35+ 补充 `WindowManager.LayoutParams.setFrameRatePowerSavingsBalanced(false)` 与 `View.REQUESTED_FRAME_RATE_CATEGORY_HIGH`（退歌 `onDetachedFromWindow` 恢复默认值），用于防止标准 Android 15 / dVRR 机型在打歌期间启用动态省电降帧。

@@ -11,6 +11,7 @@ import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import androidx.core.view.ViewCompat
@@ -44,6 +45,7 @@ class AaoGameplayView(
 
   private var vsyncActive = false
   private var surfaceAttached = false
+  private var powerSavingsDisabled = false
   private val rehideSystemBarsRunnable = Runnable {
     if (isAttachedToWindow) {
       setImmersiveSystemBars(hidden = true)
@@ -135,6 +137,7 @@ class AaoGameplayView(
       surfaceAttached = false
     }
     AaoEngineNative.setLifecycleListener(null)
+    restoreDisplayFrameRateDefaults()
     setImmersiveSystemBars(hidden = false)
     super.onDetachedFromWindow()
   }
@@ -321,10 +324,35 @@ class AaoGameplayView(
       params.preferredRefreshRate = bestMode.refreshRate
       changed = true
     }
+    if (Build.VERSION.SDK_INT >= 35) {
+      // Disable Android 15 dVRR power-saving frame-rate reduction during gameplay (AOSP/standard ROMs).
+      if (params.isFrameRatePowerSavingsBalanced || !powerSavingsDisabled) {
+        params.setFrameRatePowerSavingsBalanced(false)
+        powerSavingsDisabled = true
+        changed = true
+      }
+      surfaceView.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+      requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+      window.decorView.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+    }
     if (changed) {
       window.attributes = params
     }
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+  }
+
+  private fun restoreDisplayFrameRateDefaults() {
+    val activity = findActivity(context) ?: return
+    val window = activity.window ?: return
+    if (Build.VERSION.SDK_INT >= 35) {
+      if (powerSavingsDisabled) {
+        val params = window.attributes
+        params.setFrameRatePowerSavingsBalanced(true)
+        window.attributes = params
+        powerSavingsDisabled = false
+      }
+      window.decorView.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
+    }
   }
 
   @Suppress("DEPRECATION")
