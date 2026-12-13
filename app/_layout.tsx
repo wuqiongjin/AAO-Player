@@ -10,14 +10,13 @@ export default function RootLayout() {
         screenOptions={{
           headerShown: false,
           contentStyle: { backgroundColor: '#0B1020' },
+          // Keep status bar hidden across every route and disable home-indicator auto-hide so
+          // iOS uses edge-gesture deferral (dimmed bar, edge-swipe only) instead of waking on every tap.
+          statusBarHidden: true,
+          autoHideHomeIndicator: false,
         }}
       >
-        {/* Gameplay owns the whole screen: the native VC must report the status bar hidden and the
-            home indicator auto-hiding, otherwise iOS 15+ ignores `StatusBar` inside a native stack. */}
-        <Stack.Screen
-          name="play"
-          options={{ statusBarHidden: true, autoHideHomeIndicator: true }}
-        />
+        <Stack.Screen name="play" />
       </Stack>
     </SafeAreaProvider>
   );

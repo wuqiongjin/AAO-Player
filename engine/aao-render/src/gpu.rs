@@ -434,7 +434,7 @@ impl GpuContext {
         self.pipelines = Some(PipelineSet { format, band, sprite_alpha, sprite_additive });
     }
 
-    /// Configures a `wgpu::Surface` with non-sRGB Unorm format and `desired_maximum_frame_latency = 1`.
+    /// Configures a `wgpu::Surface` with non-sRGB Unorm format and `desired_maximum_frame_latency = 2` (triple buffering).
     pub fn configure_surface(
         &mut self,
         surface: &Surface<'_>,
@@ -469,7 +469,7 @@ impl GpuContext {
             width: width.max(1),
             height: height.max(1),
             present_mode,
-            desired_maximum_frame_latency: 1,
+            desired_maximum_frame_latency: 2,
             alpha_mode,
             view_formats,
         };

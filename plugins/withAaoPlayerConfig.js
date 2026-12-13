@@ -123,6 +123,8 @@ function withBundledPackBuildPhase(config) {
 function withIosHighRefreshRate(config) {
   return withInfoPlist(config, (mod) => {
     mod.modResults.CADisableMinimumFrameDurationOnPhone = true;
+    mod.modResults.UIStatusBarHidden = true;
+    mod.modResults.UIViewControllerBasedStatusBarAppearance = true;
     return mod;
   });
 }

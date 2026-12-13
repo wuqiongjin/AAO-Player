@@ -293,13 +293,15 @@ fn gameplay_thread_main(
     let mut finished_emitted = false;
     let mut hold_loop_active = false;
     let mut fps_smoothed = 60.0f32;
-    let mut work_ms = 0.0f32;
+    let mut acquire_ms = 0.0f32;
+    let mut cpu_ms = 0.0f32;
     let mut wait_ms = 0.0f32;
     let mut dl_ms = 0.0f32;
     let mut last_frame_instant = Instant::now();
 
     loop {
         let frame_start = Instant::now();
+        let mut frame_acquire_elapsed = Duration::ZERO;
         let mut should_exit = false;
         while let Ok(cmd) = cmd_rx.try_recv() {
             match cmd {
@@ -460,12 +462,16 @@ fn gameplay_thread_main(
                         now_sec,
                         is_playing: anchor.is_playing,
                         display_link_ms: dl_ms,
-                        work_ms,
+                        acquire_ms,
+                        cpu_ms,
                         wait_ms,
                     },
                 );
 
-                match surf.surface.get_current_texture() {
+                let acq_start = Instant::now();
+                let current_tex = surf.surface.get_current_texture();
+                frame_acquire_elapsed = acq_start.elapsed();
+                match current_tex {
                     CurrentSurfaceTexture::Success(frame) => {
                         if frame.texture.width() == surf.width && frame.texture.height() == surf.height {
                             present_surface_frame(ctx, surf, frame, config, &band_verts, &scene);
@@ -494,9 +500,12 @@ fn gameplay_thread_main(
 
         let wait_start = Instant::now();
         vsync.wait_timeout(if attached.is_some() { Duration::from_millis(16) } else { Duration::from_millis(32) });
-        // Split each iteration into CPU work vs. vsync blocking so the HUD can tell "the display is
-        // ticking at 60" apart from "we are too slow to keep up with 120".
-        work_ms = work_ms * 0.9 + (wait_start - frame_start).as_secs_f32() * 100.0;
+        // Split each iteration into swapchain acquire, CPU build+submit, and vsync wait so the HUD
+        // separates drawable-pool stalls (`ACQ`) from CPU/GPU submission (`CPU`) and display cadence (`DL`).
+        let total_work = wait_start.saturating_duration_since(frame_start);
+        let cpu_elapsed = total_work.saturating_sub(frame_acquire_elapsed);
+        acquire_ms = acquire_ms * 0.9 + frame_acquire_elapsed.as_secs_f32() * 100.0;
+        cpu_ms = cpu_ms * 0.9 + cpu_elapsed.as_secs_f32() * 100.0;
         wait_ms = wait_ms * 0.9 + wait_start.elapsed().as_secs_f32() * 100.0;
         let measured_dl = vsync.display_link_ms();
         if measured_dl > 0.0 {

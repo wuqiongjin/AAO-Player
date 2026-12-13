@@ -10,6 +10,10 @@ public class AaoEngineBridgeModule: Module {
   public func definition() -> ModuleDefinition {
     Name("AaoEngineBridge")
 
+    OnCreate {
+      AaoEdgeDeferral.install()
+    }
+
     OnDestroy {
       _ = aao_render_session_stop()
       self.teardownAudioSessionObservers()

@@ -226,8 +226,10 @@ pub struct FrameTelemetry {
     pub is_playing: bool,
     /// Real `CADisplayLink` period in ms (8.3 at 120 Hz, 16.7 at 60 Hz); `0.0` before the first tick.
     pub display_link_ms: f32,
-    /// CPU-side time spent building and submitting one frame.
-    pub work_ms: f32,
+    /// Time blocked inside `get_current_texture()` acquiring a swapchain drawable.
+    pub acquire_ms: f32,
+    /// CPU-side time spent building the scene and submitting GPU commands.
+    pub cpu_ms: f32,
     /// Time blocked waiting for the next vsync notification.
     pub wait_ms: f32,
 }
@@ -1087,13 +1089,14 @@ impl SceneFrame {
             );
             self.post_band.push_bitmap_text(&self.text_buf, dbg_x, dbg_y + dbg_h * 0.35, dbg_h, [0.72, 0.96, 1.0, 0.95], false);
 
-            // Frame pacing split: `DL` is the display-link cadence the OS actually delivered.
+            // Frame pacing split: `DL` = display-link, `ACQ` = swapchain acquire, `CPU` = build+submit, `WAIT` = vsync wait.
             self.text_buf.clear();
             let _ = write!(
                 &mut self.text_buf,
-                "DL:{:4.1} WORK:{:4.1} WAIT:{:4.1}",
+                "DL:{:4.1} ACQ:{:4.1} CPU:{:4.1} WAIT:{:4.1}",
                 telemetry.display_link_ms,
-                telemetry.work_ms,
+                telemetry.acquire_ms,
+                telemetry.cpu_ms,
                 telemetry.wait_ms,
             );
             self.post_band.push_bitmap_text(&self.text_buf, dbg_x, dbg_y + dbg_h * 1.55, dbg_h, [0.72, 0.96, 1.0, 0.95], false);

@@ -172,6 +172,7 @@ public final class AaoGameplayView: ExpoView {
   public override func didMoveToWindow() {
     super.didMoveToWindow()
     if window != nil {
+      AaoEdgeDeferral.install()
       AaoLifecycleRouter.shared.activeView = self
       UIApplication.shared.isIdleTimerDisabled = true
       updateScaleAndSurface()
@@ -253,7 +254,7 @@ public final class AaoGameplayView: ExpoView {
     guard displayLink == nil else { return }
     let link = CADisplayLink(target: self, selector: #selector(onDisplayLinkTick))
     if #available(iOS 15.0, *) {
-      link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+      link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
     }
     link.add(to: .main, forMode: .common)
     displayLink = link
