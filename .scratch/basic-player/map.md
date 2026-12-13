@@ -18,6 +18,8 @@
 
 - **官方画面几何分档口径**（2026-12-09 定案·用户）：官方手机与平板是两套布局，按 `W/H` 阈值 `1.75` 分档——平板 `0.758H / 11.56%W`、手机 `0.777H / 8.72%W`（provisional）；场地图固定 `1160:610`、play line 读纹理宽高比；纵移改绝对值 `65–90%H`、轨宽乘数收窄 `0.85–1.25`，并留「恢复官方默认」。16:9 手机样本仍在待取件。详见 [票 14](./issues/14-官方打歌画面几何标定与判定线基准修正.md) 与 [实测文档](../../docs/research/official-stage-geometry.md)。
 
+- **票 04 / 14 结票口径**（2026-12-13 定案·用户）：iOS 状态栏 / home indicator 修复与 120 fps 稳定经真机确认；Android ColorOS `VRR [OTI-HW]` 高亮度静置约 3.5 s 降 60 Hz 属固件行为，**接受为已知限制**（下次触控即恢复；判定与音频时钟走 `CLOCK_MONOTONIC`，不受显示降帧影响），不再对抗；几何分档常量经实机复算通过（iPad 11" `0.7577H / 11.54%W`、20:9 手机 `0.7759H / 8.72%W`）。16:9 手机与 3:2 / 16:10 平板的**官方**样本仍未取件，不阻塞。
+
 ## 里程碑与票清单
 
 ### M0 — 垂直切片与工程地基
@@ -25,8 +27,8 @@
 - `resolved` [02-谱面解析与编译管线](./issues/02-谱面解析与编译管线.md) (`feature`, blocked by `01`) — `aao-chart`：Bestdori JSON 校验与解析、非单调滑条规范化、`BpmTimeline`、编译期预派生与双口径键音、`TimeScaleTimeline` 轻量接缝。
 - `resolved` [03-低延迟音频引擎与主时钟](./issues/03-低延迟音频引擎与主时钟.md) (`feature`, blocked by `01`, `13`) — `aao-audio`：Android Oboe + iOS CoreAudio 低延迟输出、BGM 解码、真实键音包加载与音频主时钟（Android/iOS 双端真实键音与 BGM 复验通过，2026-12-08 结票）。
 - `resolved` [13-资源包格式与内置资源来源](./issues/13-资源包格式与内置资源来源.md) (`feature`, blocked by `01`) — `pack.json` v1 规范、dev 期物化脚本产物、`bundled` 只读来源、缺件逐项兜底；产物即票 08 协议的第一个资源包。
-- `open` [04-wgpu渲染管线与原生触控视图](./issues/04-wgpu渲染管线与原生触控视图.md) (`feature`, blocked by `01, 02, 03, 13`) — `aao-render` + Expo Native Module：`SurfaceView`/`CAMetalLayer` 120Hz `wgpu` 渲染、WGSL 滑条带体、原生多点触控直传与手机/平板自适应投影；**首日消费真实皮肤图集与判定位图**（2026-12-08 已完成 Q1–Q6 开工前对齐；2026-12-09 iOS 真机验收发现「状态栏常驻 / 120Hz 锁 60 / 判定线纵深不符」三项待修，见票内 Comments）。
-- `claimed` [14-官方打歌画面几何标定与判定线基准修正](./issues/14-官方打歌画面几何标定与判定线基准修正.md) (`grilling`, blocked by `04`) — 用官方实测替代 `0.82H`：按 `W/H` 1.75 分档取判定线 `0.758H / 0.777H`、轨宽 `11.56% / 8.72% W`；纵移改绝对值（65–90%）、轨宽乘数收窄（0.85–1.25）；场地图固定 1160:610、play line 读纹理宽高比。
+- `resolved` [04-wgpu渲染管线与原生触控视图](./issues/04-wgpu渲染管线与原生触控视图.md) (`feature`, blocked by `01, 02, 03, 13`) — `aao-render` + Expo Native Module：`SurfaceView`/`CAMetalLayer` 120Hz `wgpu` 渲染、WGSL 滑条带体、原生多点触控直传与手机/平板自适应投影；首日消费真实皮肤图集与判定位图。2026-12-13 结票：iOS 状态栏 / home indicator 修复与 120 fps 稳定经真机确认（60 fps 根因是 `desired_maximum_frame_latency=1` 双缓冲余量为 0，改三缓冲消除）；ColorOS `VRR [OTI-HW]` 静置降帧接受为已知限制。
+- `resolved` [14-官方打歌画面几何标定与判定线基准修正](./issues/14-官方打歌画面几何标定与判定线基准修正.md) (`grilling`, blocked by `04`) — 用官方实测替代 `0.82H`：按 `W/H` 1.75 分档取判定线 `0.758H / 0.777H`、轨宽 `11.56% / 8.72% W`；纵移改绝对值（65–90%）、轨宽乘数收窄（0.85–1.25）；场地图固定比例、play line 读纹理宽高比。2026-12-13 实机复算通过（平板 `0.7577H / 11.54%W`、手机 `0.7759H / 8.72%W`）。
 
 ### M1 — 核心判定、校准、练习与本地成绩
 - `open` [05-核心判定引擎与极端谱面边界](./issues/05-核心判定引擎与极端谱面边界.md) (`feature`, blocked by `02, 03, 04`) — `aao-judge`：对齐邦邦/Sonolus 判定窗口、轨道区域占领滑条（含 SP 绿条）、Directional/Flick、倒流/越界轨/首条 BPM 之前（`time < 0`）口径。
@@ -41,6 +43,9 @@
 - `open` [10-局域网测谱客户端联调](./issues/10-局域网测谱客户端联调.md) (`feature`, blocked by `06, 07, 09`) — mDNS 发现 + 扫码配对、HTTP/WS 接收 AAO Editor 推送（复用 `BlobStore` 音频去重缓存 + 标记点起播）。
 - `open` [11-DeepLink与本地谱面交换包入口](./issues/11-DeepLink与本地谱面交换包入口.md) (`feature`, blocked by `02, 08, 09, 10`) — `aaoplayer://` URL Scheme 与 `.aaopkg` 本地包导入，预埋移动端编辑器联动通道。
 
+### 工程护栏（不入里程碑）
+- `open` [15-CI离屏渲染快照矩阵与lavapipe门禁](./issues/15-CI离屏渲染快照矩阵与lavapipe门禁.md) (`chore`, 无阻塞) — `mesa-vulkan-drivers` 下按 7 种屏幕比例离屏出图并存 CI 附件，用像素探针锁判定线行 / 轨宽 / 场地图共线；同时把「无适配器即 skip」的假门禁改成硬失败。
+
 ### 并行预研（无前置阻塞）
 - `open` [12-Bestdori自定义字段保真与扩展规则实测](./issues/12-Bestdori自定义字段保真与扩展规则实测.md) (`research`) — 实测 Bestdori `POST /api/post` 对各音符自定义字段的保真/拦截边界，沉淀「滑条尾方向键」与「BPM 扩展字段变速/时停」编码规范。
 
@@ -49,4 +54,6 @@
 - 安卓主流国产机型在 Oboe `PerformanceMode::LowLatency` + `SharingMode::Exclusive` 下的实测往返延迟与蓝牙切换重连行为（票 03 实测）。
 - Bestdori 服务端对 `BPM` / `Single` / `Slide` 上额外自定义字段（字符串/数字/嵌套对象）的精确白名单或保留行为（票 12 实测）。
 - AAO Editor 侧配套能力（本仓外，需在 `bangdream-editor` 另开票）：① 让构建产物额外直出标准 `pack.json` / `manifest.json`（本仓 dev 期投影已先行自产，待上游直出后换源即可）；② 局域网测谱本地服务端与推送 UI。
-- **专门的谱面压力测试（未来独立开票）**：覆盖极端自制谱（越界轨、高密 SP 弯条、倒流折返、负秒音符等）的渲染/判定/音频联合压测，并按需评估在 CI 开发镜像中引入 `mesa-vulkan-drivers`（lavapipe）做软件离屏像素回归。
+- **专门的谱面压力测试（未来独立开票）**：覆盖极端自制谱（越界轨、高密 SP 弯条、倒流折返、负秒音符等）的渲染/判定/音频联合压测；其中「CI 内置 `mesa-vulkan-drivers`（lavapipe）做软件离屏像素回归」已独立立项为 [票 15](./issues/15-CI离屏渲染快照矩阵与lavapipe门禁.md)。
+- **打歌 HUD 与布局精修（未开票，计划在票 05 之前做）**：范围限定为「布局与可读性骨架」——顶栏排布、安全区避让、暂停面板、调试角标开关、判定线与轨道的可调项入口；**不碰**依赖票 05 判定核的反馈语义（判定字内容、`FAST / SLOW`、combo 动效、结算联动）。**已知待修**：HUD 缩放现用 `min(usable_w/1920, H/1080)`，与场景的 `H/750 + 分档轨宽` 不同源，导致顶栏宽度占屏比在手机档约 27%、平板与 16:9 档恒为 34%、高度占比 7.8%↔9.7%——开工第一件事是定「HUD 缩放基准与分档同源」。**开票前先读 [票 15](./issues/15-CI离屏渲染快照矩阵与lavapipe门禁.md) 的「附：承接给打歌 HUD 精修票的输入」一节**（含分档数据表、范围切分与复用清单）。
+- **App 外壳信息架构与视觉体系（未开票，计划在票 07 或 09 开工前，以先到者为准）**：导航结构、横屏手机/平板分栏规则、主题与字阶、空态 / 加载 / 错误态。等结算与曲库等核心功能面成形后再做，避免反复返工。

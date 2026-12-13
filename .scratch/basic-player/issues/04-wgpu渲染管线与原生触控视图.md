@@ -1,7 +1,7 @@
 # 04: `wgpu` 渲染管线与原生触控视图（`aao-render` + Bridge）
 
 - **Type**: `feature`
-- **Status**: `open`
+- **Status**: `resolved`
 - **Blocked by**: `01`, `02`, `03`, `13`
 - **Milestone**: M0
 
@@ -127,3 +127,12 @@
   - 实测在 Android 15 真机叠加 `preferredMinDisplayRefreshRate`、`setFrameRatePowerSavingsBalanced(false)`、`View.REQUESTED_FRAME_RATE_CATEGORY_HIGH`、`GameManager.setGameState(MODE_GAMEPLAY_UNINTERRUPTIBLE)` 与 `android:allowGameFpsOverride="false"` 后，均无法阻止 ColorOS 固件层 `VRR [OTI-HW]` 在高亮度静置 3.5 秒后切回 60Hz；
   - 不采用脱离 `Choreographer` + `PresentMode::Mailbox` 空刷 120fps 的伪方案（硬件刷新率仍为 60Hz，只会导致 HUD 虚报 `FPS: 120`、功耗翻倍与呈现抖动）。
 - **本轮工程加固（`AaoGameplayView.kt`）**：保留 `Choreographer` + `PresentMode::AutoVsync`，并在 API 35+ 补充 `WindowManager.LayoutParams.setFrameRatePowerSavingsBalanced(false)` 与 `View.REQUESTED_FRAME_RATE_CATEGORY_HIGH`（退歌 `onDetachedFromWindow` 恢复默认值），用于防止标准 Android 15 / dVRR 机型在打歌期间启用动态省电降帧。
+
+### 2026-12-13 真机验收收口（用户确认，结票）
+
+- **§A 状态栏 / home indicator**：已修复（native-stack 屏级 `statusBarHidden` / `autoHideHomeIndicator`，`3c88b4e`），iOS 真机复验通过，打歌页与首页均无状态栏、底部无 home indicator。
+- **§B 120Hz**：iOS 真机确认**稳定 120 fps**。旁证：本文 2026-12-09 那张旧包截图 HUD 为 `FPS:60 / DL:8.3 / WORK:16.7` —— display link 已是 120 Hz 节拍、单帧 CPU+acquire 合计 16.7 ms，正落在候选原因 **#3**（`desired_maximum_frame_latency = 1` → Metal drawable 只有 2 张、双缓冲余量为 0）；改 `2`（三缓冲）后消除。
+- **§B 未做的部分**：原提议的 `MAX`（`UIScreen.maximumFramesPerSecond` 上报）没有实现——`DL` 实测 8.3 ms 已能区分「系统限帧」与「我们自己掉帧」，不再补探针。
+- **Android（ColorOS `VRR [OTI-HW]`）**：**接受现状，作为已知限制留档**（见上一条 2026-12-13 根因分析）：高亮度静置约 3.5 s 由固件层降 60 Hz，下一次触控立即恢复 120 Hz；已做 API 35+ 标准加固，不再与其对抗。判定与音频时钟均走 `CLOCK_MONOTONIC`，不受显示降帧影响。
+- **未单独复测项**：多指直传（≥6 指）与反复进退打歌页 20 次沿用 2026-12-08 Android 验收（`419baf3`）结论，本轮未重测。
+- **结票结论**：票内范围（原生视图与生命周期护栏 / 触控 SPSC 直传 / `wgpu` 渲染与 WGSL 带体 / Auto 回放 / 首日真实素材 / 三层锁测）全部落地并真机验收通过；几何部分转 [票 14](./14-官方打歌画面几何标定与判定线基准修正.md)，已同批结票。
