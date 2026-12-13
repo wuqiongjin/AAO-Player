@@ -804,19 +804,6 @@ pub fn render_offscreen_rgba8(
     ctx.ensure_pipelines(TextureFormat::Rgba8Unorm);
     ctx.apply_visual_packs(packs);
 
-    let target = ctx.device.create_texture(&TextureDescriptor {
-        label: Some("aao-offscreen-target"),
-        size: Extent3d { width, height, depth_or_array_layers: 1 },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: TextureDimension::D2,
-        format: TextureFormat::Rgba8Unorm,
-        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    });
-    let view = target.create_view(&TextureViewDescriptor::default());
-
     let metrics = FieldMetrics::compute(width, height, config);
     let mut band_scratch = BandBuilderScratch::with_capacity();
     let mut band_verts = Vec::with_capacity(2048);
@@ -837,7 +824,42 @@ pub fn render_offscreen_rgba8(
         FrameTelemetry { fps: 120.0, now_sec, is_playing: true, ..Default::default() },
     );
 
-    ctx.render_to_view(&view, width, height, config, &band_verts, &scene);
+    render_scene_offscreen_rgba8(&mut ctx, width, height, config, &band_verts, &scene)
+}
+
+/// Renders an already-built [`SceneFrame`] offscreen and reads it back as RGBA8 pixels.
+///
+/// Reuses the caller's [`GpuContext`] so a multi-resolution matrix pays adapter/device setup only
+/// once; pipelines for `Rgba8Unorm` are compiled on demand. The context must already have the
+/// frame's atlas textures applied (see [`GpuContext::apply_visual_packs`]).
+///
+/// Blocking readback: this is a capture path, never call it from the 120Hz frame loop.
+pub fn render_scene_offscreen_rgba8(
+    ctx: &mut GpuContext,
+    width: u32,
+    height: u32,
+    config: RenderConfig,
+    band_vertices: &[BandVertex],
+    scene: &SceneFrame,
+) -> Result<Vec<u8>, String> {
+    if width == 0 || height == 0 {
+        return Err(format!("offscreen render needs a non-zero size, got {width}x{height}"));
+    }
+    ctx.ensure_pipelines(TextureFormat::Rgba8Unorm);
+    let target = ctx.device.create_texture(&TextureDescriptor {
+        label: Some("aao-offscreen-target"),
+        size: Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Rgba8Unorm,
+        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    let view = target.create_view(&TextureViewDescriptor::default());
+
+    ctx.render_to_view(&view, width, height, config, band_vertices, scene);
 
     let unpadded_bpr = width * 4;
     let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;

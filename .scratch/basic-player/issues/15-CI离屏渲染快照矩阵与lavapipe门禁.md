@@ -1,7 +1,7 @@
 # 15: CI 离屏渲染快照矩阵与 lavapipe 门禁
 
 - **Type**: `chore`
-- **Status**: `open`
+- **Status**: `resolved`
 - **Blocked by**: 无（建议与票 05 并行，或在其开工前插入）
 - **Milestone**: 无（工程护栏，不入里程碑）
 
@@ -96,3 +96,16 @@
 - 2026-12-13 立项（用户确认）。定位：几何与合成回归「当场红」，不新增真机依赖；成本约半天到一天，不阻塞票 05。
 - 2026-12-13 追加：本票是「打歌 HUD 精修」的**前置仪器**（先装仪器再做改动）。阶段 1 的兜底绘制已足以看清 HUD 排布——`ScoreBar` 未加载时退化为半透明矩形，分数/刻度走内置字形，因此顶栏占屏比例在 7 档下一目了然；要看真实图集观感才需要阶段 2 的合成 fixture 包。
 - 2026-12-13 已知收益示例：`emit_hud` 的 `s = min(usable_w/1920, H/1080)` 在 20:9 / 19.5:9 上被宽度项压住，顶栏占屏宽 27.2% / 27.8%；16:9 与所有平板恒为 34.0%；高度占比 9.7% ↔ 7.8%。此即矩阵要暴露的「模型不同源」典型，口径修正归 HUD 票。
+- 2026-12-13 阶段 1 实现（阶段 2 未做）：
+  - 实现位置：固定帧与出图 `engine/aao-render/tests/support/snapshot_matrix.rs`（测试与 example 共用一份，防两处漂移）；探针 `engine/aao-render/tests/snapshot_matrix.rs`；本地出图 `examples/render_snapshot_matrix.rs`；`GpuContext::render_scene_offscreen_rgba8` 让矩阵复用同一 device。
+  - 产物：`dist/snapshots/<w>x<h>.png`（7 档）；CNB 用 `cnbcool/attachments` 挂到本次 commit，GitHub 用 `actions/upload-artifact`。
+  - **本轮实现口径（2026-12-14 用户验收）**：
+    1. 探针帧把 `note_size` 压到 `0.5`——兜底绘制里唯一「每轨各一份」的像素是音符本体，默认 `1.35 × 轨宽` 会互相吞掉，量不到 7 个轨心；不代表打歌默认值。
+    2. 采样取 7 个 tap 落线前 `1µs`，避开 Auto 轨道闪光/粒子在判定线上叠的加色高光。
+    3. 6 指放在 7 轨跨度之外，否则 `lane_height` 处的触控指示圆盘会盖住亮带与轨心。
+    4. 期望值在测试里按标定常量独立再写一遍（`0.758/0.777`、`154/1334`、`0.0872`），不复用 `StageTier`——否则常量改错时两边一起漂、门禁假绿。
+    5. `.github` 镜像仓同步加了同一门禁（票面只点名 `.cnb.yml`）。
+  - 2026-12-14 用户验收口径（真实素材版快照同时看过），结票。
+  - 验证（本机 lavapipe）：7 档全绿，余量判定线 ≤`0.5px`、轨宽 ≤`0.07px`、等距残差 ≤`0.36px`；5 条变异全红（`line_ratio`/`lane_ratio` 各 +2%、分档阈值、场地图高度与顶边）；`AAO_REQUIRE_GPU=1` 且无 ICD 硬失败、不设则 skip。复跑命令见「锁测 / 验证」。
+  - 未覆盖：阶段 2 合成 fixture 包未做；CNB 附件上传与 dev-env 镜像重建需真实流水线确认一次；HUD 断言按「回填约定」留给 HUD 票。
+  - 落地顺序：带 `.ide/Dockerfile` 的那次 `main` push 会红一次（镜像与测试两条 pipeline 并行且无 `needs`，测试跑在旧镜像），镜像推完重跑即绿。

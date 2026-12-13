@@ -27,7 +27,7 @@ pub use geometry::{
     FieldMetrics, StageTier, ScreenRect, approach_a, approach_seconds, combo_pop_scale,
     is_visual_in_window,
 };
-pub use gpu::{GpuContext, render_offscreen_rgba8, strip_srgb_format};
+pub use gpu::{GpuContext, render_offscreen_rgba8, render_scene_offscreen_rgba8, strip_srgb_format};
 pub use scene::{
     BlendKind, FrameTelemetry, SceneFrame, SpriteBatch, SpriteBatchList, SpriteVertex,
     TextureDimensions, TextureSlot,

@@ -40,6 +40,8 @@ ENV LANG=C.UTF-8 \
     RUSTUP_HOME=/usr/local/rustup \
     PATH=/usr/lib/jvm/java-${JDK_MAJOR}-openjdk-amd64/bin:${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin:${ANDROID_SDK_ROOT}/platform-tools:/root/.cargo/bin:${PATH}
 
+# `libvulkan1` + `mesa-vulkan-drivers`（lavapipe 软件栅格器）：让 CI 真有离屏渲染门禁。
+# 票 04 Q6 曾定「暂不内置」，票 15 以「像素探针只锁几何、不做 golden hash」为前提反转该决定。
 RUN apt-get update && apt-get install -y --no-install-recommends \
         bind9-dnsutils \
         build-essential \
@@ -52,8 +54,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         htop \
         jq \
         libssl-dev \
+        libvulkan1 \
         locales \
         lsof \
+        mesa-vulkan-drivers \
         net-tools \
         openjdk-${JDK_MAJOR}-jdk-headless \
         openssh-server \

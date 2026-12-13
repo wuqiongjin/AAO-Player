@@ -19,6 +19,7 @@
 - **官方画面几何分档口径**（2026-12-09 定案·用户）：官方手机与平板是两套布局，按 `W/H` 阈值 `1.75` 分档——平板 `0.758H / 11.56%W`、手机 `0.777H / 8.72%W`（provisional）；场地图固定 `1160:610`、play line 读纹理宽高比；纵移改绝对值 `65–90%H`、轨宽乘数收窄 `0.85–1.25`，并留「恢复官方默认」。16:9 手机样本仍在待取件。详见 [票 14](./issues/14-官方打歌画面几何标定与判定线基准修正.md) 与 [实测文档](../../docs/research/official-stage-geometry.md)。
 
 - **票 04 / 14 结票口径**（2026-12-13 定案·用户）：iOS 状态栏 / home indicator 修复与 120 fps 稳定经真机确认；Android ColorOS `VRR [OTI-HW]` 高亮度静置约 3.5 s 降 60 Hz 属固件行为，**接受为已知限制**（下次触控即恢复；判定与音频时钟走 `CLOCK_MONOTONIC`，不受显示降帧影响），不再对抗；几何分档常量经实机复算通过（iPad 11" `0.7577H / 11.54%W`、20:9 手机 `0.7759H / 8.72%W`）。16:9 手机与 3:2 / 16:10 平板的**官方**样本仍未取件，不阻塞。
+- **CI 离屏渲染门禁**（2026-12-14 定案·用户）：`.ide/Dockerfile` 内置 lavapipe，CI 的 Rust 测试步骤 `AAO_REQUIRE_GPU=1` 硬失败；7 档离屏快照只锁几何不变量（判定线 / 轨宽 / 场地图 / 分档），**不做 golden hash**。此口径**反转 [票 04](./issues/04-wgpu渲染管线与原生触控视图.md) Q6「暂不内置 `mesa-vulkan-drivers`」**；`.github` 镜像仓同步同门禁。详见 [票 15](./issues/15-CI离屏渲染快照矩阵与lavapipe门禁.md)。
 
 ## 里程碑与票清单
 
@@ -44,7 +45,7 @@
 - `open` [11-DeepLink与本地谱面交换包入口](./issues/11-DeepLink与本地谱面交换包入口.md) (`feature`, blocked by `02, 08, 09, 10`) — `aaoplayer://` URL Scheme 与 `.aaopkg` 本地包导入，预埋移动端编辑器联动通道。
 
 ### 工程护栏（不入里程碑）
-- `open` [15-CI离屏渲染快照矩阵与lavapipe门禁](./issues/15-CI离屏渲染快照矩阵与lavapipe门禁.md) (`chore`, 无阻塞) — `mesa-vulkan-drivers` 下按 7 种屏幕比例离屏出图并存 CI 附件，用像素探针锁判定线行 / 轨宽 / 场地图共线；同时把「无适配器即 skip」的假门禁改成硬失败。
+- `resolved` [15-CI离屏渲染快照矩阵与lavapipe门禁](./issues/15-CI离屏渲染快照矩阵与lavapipe门禁.md) (`chore`, 无阻塞) — `mesa-vulkan-drivers` 下按 7 种屏幕比例离屏出图并存 CI 附件，用像素探针锁判定线行 / 轨宽 / 场地图共线；同时把「无适配器即 skip」的假门禁改成硬失败。阶段 1 落地并经用户验收（几何门禁 + 兜底/真实素材两套快照）。
 
 ### 并行预研（无前置阻塞）
 - `open` [12-Bestdori自定义字段保真与扩展规则实测](./issues/12-Bestdori自定义字段保真与扩展规则实测.md) (`research`) — 实测 Bestdori `POST /api/post` 对各音符自定义字段的保真/拦截边界，沉淀「滑条尾方向键」与「BPM 扩展字段变速/时停」编码规范。

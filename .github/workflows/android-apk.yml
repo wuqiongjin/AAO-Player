@@ -49,11 +49,31 @@ jobs:
       - name: Install JS dependencies
         run: npm ci
 
+      # 离屏渲染门禁（票 15）：runner 没有 GPU，靠 lavapipe 软件栅格器真跑离屏像素探针；
+      # 缺适配器时 `AAO_REQUIRE_GPU=1` 让测试硬失败，而不是像以前那样静默 skip。
+      - name: Install lavapipe (Vulkan software rasterizer)
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers
+
       - name: Rust tests & clippy
         run: |
           set -euo pipefail
+          export AAO_REQUIRE_GPU=1
+          for icd in /usr/share/vulkan/icd.d/lvp_icd.x86_64.json /usr/share/vulkan/icd.d/lvp_icd.json; do
+            if [ -f "$icd" ]; then export VK_ICD_FILENAMES="$icd"; break; fi
+          done
           cargo test --manifest-path engine/Cargo.toml --workspace
           cargo clippy --manifest-path engine/Cargo.toml --workspace --all-targets -- -D warnings
+
+      - name: Upload offscreen snapshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: offscreen-snapshots
+          path: dist/snapshots/*.png
+          if-no-files-found: error
+          retention-days: 14
 
       - name: TypeScript & Jest
         run: |

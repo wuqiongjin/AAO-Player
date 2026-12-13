@@ -32,8 +32,23 @@
       script: |
         set -euo pipefail
         source scripts/lib/env.sh
+        # 离屏渲染门禁（票 15）：镜像内的 lavapipe 必须能用，缺适配器直接红，不再静默 skip
+        export AAO_REQUIRE_GPU=1
+        # 显式钉住软件 ICD，避免镜像里其它 ICD 抢设备；两个历史文件名都兼容
+        for icd in /usr/share/vulkan/icd.d/lvp_icd.x86_64.json /usr/share/vulkan/icd.d/lvp_icd.json; do
+          if [ -f "$icd" ]; then export VK_ICD_FILENAMES="$icd"; break; fi
+        done
         cargo test --manifest-path engine/Cargo.toml --workspace
         cargo clippy --manifest-path engine/Cargo.toml --workspace --all-targets -- -D warnings
+        # 快照必须真的落盘（张数由测试里的 assert_eq! 锁住），下面的附件上传依赖它
+        ls -l dist/snapshots/*.png
+        echo "离屏快照：$(ls dist/snapshots/*.png | wc -l) 张"
+    - name: 上传离屏快照（PR 可直接下载人眼复核）
+      image: cnbcool/attachments:latest
+      settings:
+        type: UPLOAD
+        attachments:
+          - ./dist/snapshots/*.png
     - name: TypeScript 检查与 Jest 单测
       script: |
         set -euo pipefail
