@@ -21,10 +21,10 @@ pub use band::{
 };
 pub use config::{
     JUDGEMENT_LINE_Y_MAX, JUDGEMENT_LINE_Y_MIN, LANE_WIDTH_SCALE_MAX, LANE_WIDTH_SCALE_MIN,
-    RenderConfig, SafeInsetsPx,
+    MAX_LIFE, RenderConfig, SafeInsetsPx,
 };
 pub use geometry::{
-    FieldMetrics, StageTier, ScreenRect, approach_a, approach_seconds, combo_pop_scale,
+    FieldMetrics, HudLayout, StageTier, ScreenRect, approach_a, approach_seconds, combo_pop_scale,
     is_visual_in_window,
 };
 pub use gpu::{GpuContext, render_offscreen_rgba8, render_scene_offscreen_rgba8, strip_srgb_format};

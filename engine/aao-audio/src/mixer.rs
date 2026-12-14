@@ -457,7 +457,7 @@ impl AudioMixer {
 
                     if self.slide_hold_env > 0.0 {
                         if ks_enabled && se_vol > 0.0 {
-                            let (l, r) = loop_buf.sample_hermite(self.slide_hold_cursor_frames);
+                            let (l, r) = loop_buf.sample_hermite_loop(self.slide_hold_cursor_frames);
                             let g = self.slide_hold_env * se_vol;
                             out.add_frame(i, l * g, r * g);
                         }

@@ -87,6 +87,30 @@ impl AudioBuffer {
             catmull_rom(r0, r1, r2, r3, frac),
         )
     }
+
+    /// Cubic Catmull-Rom (Hermite) stereo interpolation wrapping indices modulo `frame_count`.
+    #[inline]
+    pub fn sample_hermite_loop(&self, pos: f64) -> (f32, f32) {
+        let n = self.frame_count as isize;
+        if n == 0 || !pos.is_finite() {
+            return (0.0, 0.0);
+        }
+        let wrapped = pos.rem_euclid(self.frame_count as f64);
+        let i1 = wrapped.floor() as isize;
+        let frac = (wrapped - i1 as f64) as f32;
+        if frac == 0.0 {
+            return self.frame((i1.rem_euclid(n)) as usize);
+        }
+        let idx = |k: isize| self.frame((k.rem_euclid(n)) as usize);
+        let (l0, r0) = idx(i1 - 1);
+        let (l1, r1) = idx(i1);
+        let (l2, r2) = idx(i1 + 1);
+        let (l3, r3) = idx(i1 + 2);
+        (
+            catmull_rom(l0, l1, l2, l3, frac),
+            catmull_rom(r0, r1, r2, r3, frac),
+        )
+    }
 }
 
 #[inline]
@@ -256,4 +280,126 @@ pub fn synthesize_slide_hold_loop(sample_rate: u32) -> Arc<AudioBuffer> {
     }
 
     Arc::new(AudioBuffer::from_stereo_interleaved(samples, sr))
+}
+
+/// Trims leading/trailing silence & attack ramps via windowed RMS, aligns loop phase by
+/// normalized cross-correlation, and applies an equal-power sin/cos crossfade (v2) at the seam.
+pub fn prepare_seamless_hold_loop(buffer: Arc<AudioBuffer>) -> Arc<AudioBuffer> {
+    let frames = buffer.frame_count();
+    let sr = buffer.sample_rate();
+    if frames < 128 {
+        return buffer;
+    }
+    let samples = buffer.samples();
+    let mut peak = 0.0f32;
+    for &s in samples {
+        peak = peak.max(s.abs());
+    }
+    if peak <= 1e-5 {
+        return buffer;
+    }
+
+    // Compute 8 ms windowed RMS to dodge encoder silence and soft fade-in ramps.
+    let win = ((f64::from(sr) * 0.008).round() as usize).max(16);
+    let mut rms_list = Vec::with_capacity(frames.div_ceil(win));
+    for f0 in (0..frames).step_by(win) {
+        let f1 = (f0 + win).min(frames);
+        let mut sum = 0.0f64;
+        for f in f0..f1 {
+            let (l, r) = buffer.frame(f);
+            sum += 0.5 * (f64::from(l) * f64::from(l) + f64::from(r) * f64::from(r));
+        }
+        rms_list.push((sum / (f1 - f0).max(1) as f64).sqrt() as f32);
+    }
+
+    let mut active_rms: Vec<f32> = rms_list.iter().copied().filter(|&v| v > 0.005).collect();
+    let thr = if !active_rms.is_empty() {
+        active_rms.sort_by(|a, b| a.total_cmp(b));
+        active_rms[active_rms.len() / 2] * 0.65
+    } else {
+        (peak * 0.015).clamp(1e-5, 0.002)
+    };
+
+    let mut w_start = 0usize;
+    while w_start < rms_list.len() && rms_list[w_start] < thr {
+        w_start += 1;
+    }
+    let mut w_end = rms_list.len();
+    while w_end > w_start && rms_list[w_end - 1] < thr {
+        w_end -= 1;
+    }
+
+    let mut start = w_start * win;
+    // Trim leading attack transient ramp (up to 10 ms) when ample sustain body remains.
+    let attack_skip = ((f64::from(sr) * 0.010).round() as usize).min(frames / 8);
+    let end_sample_bound = (w_end * win).min(frames);
+    if end_sample_bound.saturating_sub(start + attack_skip) >= ((f64::from(sr) * 0.080).round() as usize) {
+        start += attack_skip;
+    }
+    let approx_end = end_sample_bound.max(start);
+    let span = approx_end.saturating_sub(start);
+    if span < 64 {
+        return buffer;
+    }
+
+    // Equal-power ~35 ms crossfade clamped to 1/4 of active span for shorter clips.
+    let target_xfade = ((f64::from(sr) * 0.035).round() as usize).max(16);
+    let xfade = target_xfade.min(span / 4);
+    let search_span = ((f64::from(sr) * 0.025).round() as usize).min(span / 4);
+    let cand_lo = (approx_end.saturating_sub(search_span)).max(start + xfade + 32);
+    let cand_hi = approx_end;
+
+    let mut best_end = approx_end.max(cand_lo).min(cand_hi);
+    if xfade >= 16 && cand_hi > cand_lo {
+        let mut head_energy = 0.0f64;
+        for i in 0..xfade {
+            let (l, r) = buffer.frame(start + i);
+            head_energy += 0.5 * (f64::from(l) * f64::from(l) + f64::from(r) * f64::from(r));
+        }
+        let head_norm = head_energy.max(1e-12).sqrt();
+        let mut best_corr = f64::NEG_INFINITY;
+        for cand in (cand_lo..=cand_hi).step_by(2) {
+            let tail0 = cand - xfade;
+            let mut dot = 0.0f64;
+            let mut tail_energy = 0.0f64;
+            for i in (0..xfade).step_by(2) {
+                let (hl, hr) = buffer.frame(start + i);
+                let (tl, tr) = buffer.frame(tail0 + i);
+                dot += 0.5 * (f64::from(hl) * f64::from(tl) + f64::from(hr) * f64::from(tr));
+                tail_energy += 0.5 * (f64::from(tl) * f64::from(tl) + f64::from(tr) * f64::from(tr));
+            }
+            let corr = dot / (head_norm * tail_energy.max(1e-12).sqrt());
+            if corr > best_corr {
+                best_corr = corr;
+                best_end = cand;
+            }
+        }
+    }
+
+    let trimmed_frames = best_end.saturating_sub(start);
+    let out_frames = trimmed_frames.saturating_sub(xfade);
+    if out_frames < 32 || xfade == 0 {
+        return Arc::new(AudioBuffer::from_stereo_interleaved(
+            samples[start * 2..best_end * 2].to_vec(),
+            sr,
+        ));
+    }
+
+    let mut out = Vec::with_capacity(out_frames * 2);
+    for i in 0..out_frames {
+        let (l, r) = buffer.frame(start + i);
+        if i < xfade {
+            let ang = std::f32::consts::FRAC_PI_2 * ((i as f32 + 0.5) / (xfade as f32));
+            let w_in = ang.sin();
+            let w_out = ang.cos();
+            let (tl, tr) = buffer.frame(start + out_frames + i);
+            out.push((l * w_in + tl * w_out).clamp(-1.0, 1.0));
+            out.push((r * w_in + tr * w_out).clamp(-1.0, 1.0));
+        } else {
+            out.push(l);
+            out.push(r);
+        }
+    }
+
+    Arc::new(AudioBuffer::from_stereo_interleaved(out, sr))
 }

@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use aao_audio::{
     AudioBuffer, AudioCommand, AudioEngine, AudioMixer, ClockAnchorSlot, KeySoundId,
-    create_mixer_channels, decode_audio_file,
+    create_mixer_channels, decode_audio_file, decode_slide_hold_loop_file,
 };
 
 fn repo_root() -> PathBuf {
@@ -366,4 +366,85 @@ fn real_pack_switch_while_bgm_plays_keeps_clock_and_bgm_continuous() {
     let mut tail = vec![0.0f32; 12_000 * 2];
     mixer.render(&mut tail, 3_500_000_000, 0.0);
     assert!(rms(&tail) > 1e-4);
+}
+
+
+#[test]
+fn real_slide_hold_loop_has_no_gap_at_wrap_boundary() {
+    let Some(skin00) = asset_or_skip(keysound_dir(), "real keysound pack (skin00)") else {
+        return;
+    };
+    let hold_path = skin00.join("SE_RHYTHM_TAP_LONG.mp3");
+    if !hold_path.exists() {
+        if require_real_media() {
+            panic!("SE_RHYTHM_TAP_LONG.mp3 missing");
+        }
+        eprintln!("[skip] SE_RHYTHM_TAP_LONG.mp3 not found");
+        return;
+    }
+
+    let raw = decode_audio_file(&hold_path, 48_000).expect("decode raw hold");
+    let seamless = decode_slide_hold_loop_file(&hold_path, 48_000).expect("decode seamless hold");
+
+    let chunk_rms = |buf: &AudioBuffer, start_f: usize, len_f: usize| -> f64 {
+        let mut sum = 0.0f64;
+        let end_f = (start_f + len_f).min(buf.frame_count());
+        let cnt = (end_f.saturating_sub(start_f)) * 2;
+        if cnt == 0 {
+            return 0.0;
+        }
+        for f in start_f..end_f {
+            let (l, r) = buf.frame(f);
+            sum += f64::from(l) * f64::from(l) + f64::from(r) * f64::from(r);
+        }
+        (sum / cnt as f64).sqrt()
+    };
+
+    let head_raw = chunk_rms(&raw, 0, 960);
+    let tail_raw = chunk_rms(&raw, raw.frame_count().saturating_sub(960), 960);
+    let head_new = chunk_rms(&seamless, 0, 480);
+    let tail_new = chunk_rms(&seamless, seamless.frame_count().saturating_sub(480), 480);
+    let body_rms = chunk_rms(&seamless, seamless.frame_count() / 3, seamless.frame_count() / 3);
+    eprintln!(
+        "HOLD skin00: raw={}f (head20ms={:.5}, tail20ms={:.5}), seamless={}f (head10ms={:.5}, tail10ms={:.5}, body={:.5})",
+        raw.frame_count(), head_raw, tail_raw,
+        seamless.frame_count(), head_new, tail_new, body_rms
+    );
+
+    assert!(
+        head_new > body_rms * 0.25 && tail_new > body_rms * 0.25,
+        "seamless hold loop edges must stay audible (head={head_new:.5}, tail={tail_new:.5}, body={body_rms:.5})"
+    );
+
+    // Render 2.5 repetitions through AudioMixer and check 10ms RMS across the wrap boundary.
+    let anchor = Arc::new(ClockAnchorSlot::new());
+    let (mut tx, rx, reclaim_tx, _reclaim_rx) = create_mixer_channels(16, 8);
+    let mut mixer = AudioMixer::new(48_000, rx, reclaim_tx, anchor);
+    tx.push(AudioCommand::SwapSlideHoldLoop(Some(Arc::clone(&seamless)))).unwrap();
+    tx.push(AudioCommand::SetSlideHoldLoop { active: true }).unwrap();
+
+    let total_frames = seamless.frame_count() * 2 + 4800;
+    let mut out = vec![0.0f32; total_frames * 2];
+    mixer.render(&mut out, 1_000_000_000, 0.0);
+
+    // Check every 10ms window after fade-in (t >= 20ms) for any silence dip.
+    let win = 480usize;
+    let mut min_win_rms = f64::MAX;
+    for start in (960..total_frames - win).step_by(win) {
+        let mut s = 0.0f64;
+        for f in start..start + win {
+            let l = f64::from(out[f * 2]);
+            let r = f64::from(out[f * 2 + 1]);
+            s += l * l + r * r;
+        }
+        let w_rms = (s / (win * 2) as f64).sqrt();
+        if w_rms < min_win_rms {
+            min_win_rms = w_rms;
+        }
+    }
+    eprintln!("HOLD mixer min 10ms RMS across 2 wraps: {min_win_rms:.5} (body={body_rms:.5})");
+    assert!(
+        min_win_rms > body_rms * 0.55,
+        "unexpected gap/dip in continuous hold playback: min_10ms_rms={min_win_rms:.5} vs body={body_rms:.5}"
+    );
 }

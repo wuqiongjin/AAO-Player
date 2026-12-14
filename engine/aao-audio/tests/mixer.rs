@@ -1,6 +1,6 @@
 use aao_audio::{
     AudioBuffer, AudioCommand, AudioMixer, ClockAnchorSlot, KeySoundId, PlaybackRateMode,
-    create_mixer_channels,
+    create_mixer_channels, prepare_seamless_hold_loop,
 };
 use std::sync::Arc;
 
@@ -385,4 +385,52 @@ fn mixer_render_stereo_pairs_and_cross_burst_coincidence_normalization() {
         "expected cross-burst 1/sqrt(2) sum {expected}, got {}",
         burst2[0].0
     );
+}
+
+
+#[test]
+fn prepare_seamless_hold_loop_strips_silence_and_crossfades_wrap() {
+    let sr = 48_000u32;
+    // Build a 40ms silent lead + 200ms 400Hz tone + 50ms silent tail.
+    let lead = (sr as usize) * 40 / 1000;
+    let body = (sr as usize) * 200 / 1000;
+    let tail = (sr as usize) * 50 / 1000;
+    let mut samples = vec![0.0f32; (lead + body + tail) * 2];
+    for i in 0..body {
+        let v = 0.5 * (std::f32::consts::TAU * 400.0 * (i as f32) / (sr as f32)).sin();
+        samples[(lead + i) * 2] = v;
+        samples[(lead + i) * 2 + 1] = v;
+    }
+    let raw = Arc::new(AudioBuffer::from_stereo_interleaved(samples, sr));
+    let seamless = prepare_seamless_hold_loop(raw);
+
+    // Leading/trailing silence (~90ms) + ~35ms crossfade must be removed.
+    assert!(seamless.frame_count() < body);
+    assert!(seamless.frame_count() > body / 2);
+
+    // Every 5ms window across 2 wraps inside AudioMixer must stay well above silence.
+    let anchor = Arc::new(ClockAnchorSlot::new());
+    let (mut cmd_tx, cmd_rx, reclaim_tx, _reclaim_rx) = create_mixer_channels(16, 8);
+    let mut mixer = AudioMixer::new(sr, cmd_rx, reclaim_tx, anchor);
+    cmd_tx
+        .push(AudioCommand::SwapSlideHoldLoop(Some(Arc::clone(&seamless))))
+        .unwrap();
+    cmd_tx
+        .push(AudioCommand::SetSlideHoldLoop { active: true })
+        .unwrap();
+
+    let total = seamless.frame_count() * 2 + 2400;
+    let mut out = vec![0.0f32; total * 2];
+    mixer.render(&mut out, 1_000_000_000, 0.0);
+
+    let win = 240usize;
+    for start in (960..total - win).step_by(win) {
+        let peak = out[start * 2..(start + win) * 2]
+            .iter()
+            .fold(0.0f32, |m, &s| m.max(s.abs()));
+        assert!(
+            peak > 0.15,
+            "hold loop dipped near silence at frame {start}: peak={peak}"
+        );
+    }
 }

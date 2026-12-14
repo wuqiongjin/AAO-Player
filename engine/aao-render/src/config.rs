@@ -66,6 +66,12 @@ pub struct RenderConfig {
     /// Pre-wired for ticket 06: draw simultaneous-hit connector lines (default true).
     #[serde(default = "default_true")]
     pub simultaneous_click_lines: bool,
+    /// Current player life (0..=max_life, default 1000; driven by judgement engine or debug override).
+    #[serde(default = "default_life")]
+    pub life: u32,
+    /// Maximum player life (default 1000).
+    #[serde(default = "default_life")]
+    pub max_life: u32,
 }
 
 /// Calibrated judgement-line range: narrower than the official uncertainty band on purpose, so the
@@ -74,6 +80,7 @@ pub const JUDGEMENT_LINE_Y_MIN: f32 = 0.65;
 pub const JUDGEMENT_LINE_Y_MAX: f32 = 0.90;
 pub const LANE_WIDTH_SCALE_MIN: f32 = 0.85;
 pub const LANE_WIDTH_SCALE_MAX: f32 = 1.25;
+pub const MAX_LIFE: u32 = 1000;
 
 const fn default_note_speed() -> f32 {
     9.5
@@ -93,6 +100,9 @@ const fn default_bg_brightness() -> f32 {
 const fn default_true() -> bool {
     true
 }
+const fn default_life() -> u32 {
+    MAX_LIFE
+}
 
 impl Default for RenderConfig {
     fn default() -> Self {
@@ -108,6 +118,8 @@ impl Default for RenderConfig {
             slide_opacity: default_slide_opacity(),
             bg_brightness: default_bg_brightness(),
             simultaneous_click_lines: true,
+            life: default_life(),
+            max_life: default_life(),
         }
     }
 }
@@ -141,6 +153,8 @@ impl RenderConfig {
             slide_opacity: clamp_finite(self.slide_opacity, 0.0, 1.0, default_slide_opacity()),
             bg_brightness: clamp_finite(self.bg_brightness, 0.0, 1.0, default_bg_brightness()),
             simultaneous_click_lines: self.simultaneous_click_lines,
+            life: self.life.min(self.max_life.max(1)),
+            max_life: self.max_life.max(1),
         }
     }
 }

@@ -109,3 +109,4 @@
   - 验证（本机 lavapipe）：7 档全绿，余量判定线 ≤`0.5px`、轨宽 ≤`0.07px`、等距残差 ≤`0.36px`；5 条变异全红（`line_ratio`/`lane_ratio` 各 +2%、分档阈值、场地图高度与顶边）；`AAO_REQUIRE_GPU=1` 且无 ICD 硬失败、不设则 skip。复跑命令见「锁测 / 验证」。
   - 未覆盖：阶段 2 合成 fixture 包未做；CNB 附件上传与 dev-env 镜像重建需真实流水线确认一次；HUD 断言按「回填约定」留给 HUD 票。
   - 落地顺序：带 `.ide/Dockerfile` 的那次 `main` push 会红一次（镜像与测试两条 pipeline 并行且无 `needs`，测试跑在旧镜像），镜像推完重跑即绿。
+- 2026-12-14 承接回填（[票 16](./16-打歌HUD与打击特效及HOLD音效精修.md)）：已按「回填约定」在 `engine/aao-render/tests/snapshot_matrix.rs` 追加顶栏 HUD 断言（安全区不越界、左右与暂停不重叠、`score_box/usable_w` 档内占屏比恒定、`life_fill` 绿色填充实测像素列对齐内槽），7 档全绿。

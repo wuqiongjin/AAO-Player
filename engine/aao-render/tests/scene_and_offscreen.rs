@@ -3,9 +3,9 @@ use std::path::PathBuf;
 use aao_chart::{CompileOptions, compile_chart, parse_chart_json};
 use aao_judge::{ActiveTouchTracker, TouchEvent, TouchPhase};
 use aao_render::{
-    BandBuilderScratch, FieldMetrics, FrameTelemetry, RenderConfig, SafeInsetsPx, SceneFrame,
-    TextureDimensions, TextureSlot, VisualPackBundle, build_slide_band_vertices,
-    render_offscreen_rgba8, strip_srgb_format,
+    BandBuilderScratch, BlendKind, FieldMetrics, FrameTelemetry, HudLayout, MAX_LIFE, PackRect, RenderConfig,
+    SafeInsetsPx, SceneFrame, TextureDimensions, TextureSlot, VisualPackBundle,
+    build_slide_band_vertices, render_offscreen_rgba8, strip_srgb_format,
 };
 use wgpu::TextureFormat;
 
@@ -89,5 +89,131 @@ fn opportunistic_wgpu_offscreen_render_smoke() {
             }
             eprintln!("SKIP opportunistic_wgpu_offscreen_render_smoke (no GPU adapter): {err}");
         }
+    }
+}
+
+#[test]
+fn hud_life_and_all_hit_effect_variants_keep_o1_draw_calls_and_emit_expected_batches() {
+    let raw = r#"[
+        { "type": "BPM", "beat": 0, "bpm": 120 },
+        { "type": "Single", "beat": 10.0, "lane": 0 },
+        { "type": "Single", "beat": 10.0, "lane": 1, "flick": true },
+        { "type": "Single", "beat": 10.0, "lane": 2, "skill": true },
+        { "type": "Directional", "beat": 10.0, "lane": 3, "direction": "Left", "width": 1 },
+        { "type": "Directional", "beat": 10.0, "lane": 4, "direction": "Right", "width": 1 },
+        { "type": "Slide", "connections": [
+            { "beat": 9.0, "lane": 5 },
+            { "beat": 10.0, "lane": 5, "hidden": false },
+            { "beat": 11.0, "lane": 6 }
+        ] }
+    ]"#;
+    let parsed = parse_chart_json(raw).expect("parse mixed effect chart");
+    let chart = compile_chart(&parsed, CompileOptions::default());
+
+    let cfg = RenderConfig { life: 800, ..RenderConfig::default() };
+    let metrics = FieldMetrics::compute(2388, 1668, cfg);
+    let insets = SafeInsetsPx { left: 48.0, top: 24.0, right: 48.0, bottom: 20.0 };
+    let hud = HudLayout::compute(&metrics, insets);
+    let mut packs = VisualPackBundle::default();
+    packs.note_skin.atlas_width = 2048;
+    packs.note_skin.atlas_height = 2048;
+    packs.note_skin.sprites.long = vec![Some(PackRect { x: 0.0, y: 0.0, w: 308.0, h: 120.0 }); 7];
+    packs.note_skin.sprites.slide_among = Some(PackRect { x: 320.0, y: 0.0, w: 120.0, h: 120.0 });
+    let mut dims = TextureDimensions::default();
+    for slot_idx in 0..dims.loaded.len() {
+        dims.loaded[slot_idx] = true;
+    }
+
+    let touches = ActiveTouchTracker::new();
+    let mut scene = SceneFrame::new();
+    let sample_time = 5.05; // 50ms after beat 10 (5.0s), inside 0.6s hit effect + mid-hold
+    scene.build(
+        Some(&chart),
+        &packs,
+        &dims,
+        &metrics,
+        cfg,
+        insets,
+        &touches,
+        FrameTelemetry { fps: 120.0, now_sec: sample_time, is_playing: true, ..Default::default() },
+    );
+
+    let dc = scene.draw_call_count(true);
+    assert!(dc > 0 && dc <= 24, "expected O(1) draw calls <= 24, got {dc}");
+    assert!(
+        scene.post_band.batches.iter().any(|b| b.slot == TextureSlot::Particles && b.blend == BlendKind::Additive),
+        "expected additive Particles batch for hit effects and hold rings"
+    );
+    assert!(
+        scene.post_band.batches.iter().any(|b| b.slot == TextureSlot::NoteAtlas && b.blend == BlendKind::Alpha),
+        "expected NoteAtlas alpha batch for hold cap at judgement line"
+    );
+
+    // Partial life 800/1000: green LifeGauge quad width inside life_fill_max should be ~80%.
+    let mut life_fill_min_x = f32::INFINITY;
+    let mut life_fill_max_x = f32::NEG_INFINITY;
+    for batch in &scene.post_band.batches {
+        if batch.slot == TextureSlot::Procedural && batch.blend == BlendKind::Alpha {
+            let start = batch.vertex_start as usize;
+            let end = start + batch.vertex_count as usize;
+            for v in &scene.post_band.vertices[start..end] {
+                let [x, y] = v.pos;
+                let [u, tv] = v.uv;
+                let luv = aao_render::font::LIFE_GAUGE_UV;
+                if (luv.u0 - 1e-4..=luv.u1 + 1e-4).contains(&u)
+                    && (luv.v0 - 1e-4..=luv.v1 + 1e-4).contains(&tv)
+                    && x >= hud.life_fill_max.x - 1.0
+                    && x <= hud.life_fill_max.right() + 1.0
+                    && y >= hud.life_fill_max.y - 1.0
+                    && y <= hud.life_fill_max.bottom() + 1.0
+                {
+                    life_fill_min_x = life_fill_min_x.min(x);
+                    life_fill_max_x = life_fill_max_x.max(x);
+                }
+            }
+        }
+    }
+    let measured_life_w = life_fill_max_x - life_fill_min_x;
+    let expected_life_w = hud.life_fill_max.w * (800.0 / MAX_LIFE as f32);
+    assert!(
+        (measured_life_w - expected_life_w).abs() < 2.0,
+        "expected 800/1000 life fill width {expected_life_w:.2}, got {measured_life_w:.2}"
+    );
+}
+
+#[test]
+fn procedural_atlas_bakes_two_tone_life_strip_and_outlined_rank_glyphs() {
+    let atlas = aao_render::font::build_procedural_atlas_rgba();
+    let w = aao_render::font::PROC_ATLAS_W as usize;
+    let px = |x: usize, y: usize| -> [u8; 4] {
+        let i = (y * w + x) * 4;
+        [atlas[i], atlas[i + 1], atlas[i + 2], atlas[i + 3]]
+    };
+
+    // Life gauge strip at x=150, y=0..64: top #6eff69 (110,255,105) vs bottom #47aa43 (71,170,67).
+    assert_eq!(px(150, 8), [110, 255, 105, 255]);
+    assert_eq!(px(150, 56), [71, 170, 67, 255]);
+
+    // Rank letter 'C'/'B'/'A'/'S' cells must contain both pure white core and soft outlined border.
+    for ch in *b"CBAS" {
+        let uv = aao_render::font::rank_letter_uv(ch).expect("rank uv");
+        let x0 = (uv.u0 * aao_render::font::PROC_ATLAS_W as f32).round() as usize;
+        let x1 = (uv.u1 * aao_render::font::PROC_ATLAS_W as f32).round() as usize;
+        let y0 = (uv.v0 * aao_render::font::PROC_ATLAS_H as f32).round() as usize;
+        let y1 = (uv.v1 * aao_render::font::PROC_ATLAS_H as f32).round() as usize;
+        let mut saw_white_core = false;
+        let mut saw_soft_halo = false;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let p = px(x, y);
+                if p[0] >= 250 && p[1] >= 250 && p[2] >= 250 && p[3] >= 250 {
+                    saw_white_core = true;
+                }
+                if p[3] > 20 && p[3] < 200 && p[0] < 100 {
+                    saw_soft_halo = true;
+                }
+            }
+        }
+        assert!(saw_white_core && saw_soft_halo, "rank glyph {} missing crisp white core or soft halo", ch as char);
     }
 }

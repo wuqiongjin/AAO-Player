@@ -14,7 +14,7 @@
 //! - Approach formula matches `sonolus-bandori-engine` piecewise duration and consumes
 //!   `TimeScaleTimeline`'s `visual_distance` from day 1.
 
-use crate::config::RenderConfig;
+use crate::config::{RenderConfig, SafeInsetsPx};
 
 pub const DESIGN_W: f32 = 1334.0;
 pub const DESIGN_H: f32 = 750.0;
@@ -57,9 +57,9 @@ pub const APPROACH_EXP: f64 = 50.0;
 pub const APPROACH_MIN_SECONDS: f64 = 0.1;
 
 /// Effect durations aligned with AAO Editor `simGeometry.ts`.
-pub const SIM_LANE_FLASH_DURATION: f64 = 0.15;
+pub const SIM_LANE_FLASH_DURATION: f64 = 0.2;
 pub const SIM_LANE_FLASH_ALPHA: f32 = 0.5;
-pub const SIM_SPRITE_EFFECT_DURATION: f64 = 0.4;
+pub const SIM_SPRITE_EFFECT_DURATION: f64 = 0.6;
 pub const SIM_HOLD_RING_SQUASH: f32 = 2.0 / 3.0;
 
 /// Screen-space rectangle in physical surface pixels.
@@ -139,6 +139,8 @@ pub struct FieldMetrics {
     pub scale_x: f32,
     /// Effective centered design surface width `1334 * scale_x`.
     pub design_w: f32,
+    /// Effective centered design surface height `750 * scale_x`.
+    pub design_h: f32,
     /// Horizontal lane width at the judgement line (`tier.lane_ratio_w() * W * lane_width_scale`).
     pub lane_width: f32,
     /// Judgement line Y in physical surface pixels (`judgement_line_ratio * H`).
@@ -162,6 +164,7 @@ impl FieldMetrics {
         let h = (surface_h.max(1)) as f32;
         let scale_x = (h / DESIGN_H).min(w / DESIGN_W);
         let design_w = DESIGN_W * scale_x;
+        let design_h = DESIGN_H * scale_x;
         let tier = StageTier::from_size(w, h);
         let lane_width = tier.lane_ratio_w() * w * cfg.lane_width_scale;
         let judgement_line_ratio = cfg.judgement_line_y.unwrap_or_else(|| tier.line_ratio());
@@ -172,6 +175,7 @@ impl FieldMetrics {
             tier,
             scale_x,
             design_w,
+            design_h,
             lane_width,
             lane_height,
             judgement_line_ratio,
@@ -339,7 +343,95 @@ impl FieldMetrics {
         let bot_y = self.lane_height;
         [(top_l, top_y), (top_r, top_y), (bottom_r, bot_y), (bottom_l, bot_y)]
     }
+    /// Computes HUD scale tied to the same layout tier as stage lanes (Ticket 15 & 16).
+    ///
+    /// Keeps top-bar width ratio constant within each tier (`34.0%` on Tablet, `25.6%` on Phone).
+    #[inline]
+    pub fn hud_scale(&self, usable_w: f32) -> f32 {
+        let w = usable_w.max(320.0);
+        let tier_scale = match self.tier {
+            StageTier::Tablet => 1.0,
+            StageTier::Phone => LANE_RATIO_W_PHONE / LANE_RATIO_W_TABLET,
+        };
+        (w / 1920.0) * tier_scale
+    }
 }
+
+/// Pre-computed top-bar HUD geometry aligned to 4-slice caps (`score-bar.png` / `life-bar.png`)
+/// and safe-area insets.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HudLayout {
+    pub scale: f32,
+    pub top_y: f32,
+    pub score_box: ScreenRect,
+    pub score_band: ScreenRect,
+    pub score_ky: f32,
+    pub life_box: ScreenRect,
+    pub life_fill_max: ScreenRect,
+    pub life_fill_radius: f32,
+    pub life_ky: f32,
+    pub pause_box: ScreenRect,
+}
+
+impl HudLayout {
+    pub fn compute(metrics: &FieldMetrics, safe_insets: SafeInsetsPx) -> Self {
+        let insets = safe_insets.sanitized();
+        let actual_usable_w = (metrics.surface_w - insets.left - insets.right).max(1.0);
+        let max_non_overlap_s = actual_usable_w / (28.0 + 652.0 + 16.0 + 350.0 + 16.0 + 78.0 + 28.0 + 8.0);
+        let s = metrics.hud_scale(actual_usable_w.max(320.0)).min(max_non_overlap_s);
+        let top_y = insets.top + 22.0 * s;
+
+        let score_box = ScreenRect::new(insets.left + 28.0 * s, top_y, 652.0 * s, 105.0 * s);
+        let score_ky = score_box.h / 132.0;
+        // `score-bar.png` 4-slice: left cap 60px fixed, flex middle (190+310=500px), right cap 33px fixed.
+        // Dark trough starts at src x=64 (4px inside flex[1]) and ends at src x=585 (8px from right edge).
+        let score_flex_src = 500.0f32;
+        let score_flex_dst = (score_box.w - (60.0 + 33.0) * score_ky).max(0.0);
+        let score_flex_px = score_flex_dst / score_flex_src;
+        let band_x = score_box.x + 60.0 * score_ky + 4.0 * score_flex_px;
+        let band_right = score_box.right() - 8.0 * score_ky;
+        let score_band = ScreenRect::new(
+            band_x,
+            score_box.y + 10.0 * score_ky,
+            (band_right - band_x).max(1.0),
+            41.0 * score_ky,
+        );
+
+        let pause_sz = 78.0 * s;
+        let pause_x = metrics.surface_w - insets.right - 28.0 * s - pause_sz;
+        let pause_box = ScreenRect::new(pause_x, top_y, pause_sz, pause_sz);
+
+        let life_w = 350.0 * s;
+        let life_h = 82.0 * s;
+        let life_x = pause_x - 16.0 * s - life_w;
+        let life_box = ScreenRect::new(life_x, top_y, life_w, life_h);
+        let life_ky = life_h / 115.0;
+        let life_inset = 4.0 * life_ky;
+        let trough_h = 50.0 * life_ky;
+        // `life-bar.png` 4-slice: left cap 78px fixed (trough left edge), right cap 52px (11px right margin).
+        let life_fill_max = ScreenRect::new(
+            life_x + 78.0 * life_ky + life_inset,
+            top_y + 9.0 * life_ky + life_inset,
+            (life_w - (540.0 - 451.0) * life_ky - 2.0 * life_inset).max(1.0),
+            (trough_h - 2.0 * life_inset).max(1.0),
+        );
+        let life_fill_radius = (0.15 * trough_h - life_inset).max(0.0);
+
+        Self {
+            scale: s,
+            top_y,
+            score_box,
+            score_band,
+            score_ky,
+            life_box,
+            life_fill_max,
+            life_fill_radius,
+            life_ky,
+            pause_box,
+        }
+    }
+}
+
 
 /// Piecewise BanG Dream (`sonolus-bandori-engine`) note approach duration `T` in seconds:
 /// - `n <= 11`: `(12 - n) / 2` (1..11 -> 5.5s..0.5s)

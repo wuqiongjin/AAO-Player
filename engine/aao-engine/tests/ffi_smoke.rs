@@ -66,3 +66,30 @@ fn c_abi_loads_real_key_sound_from_path_and_clears_slot() {
     );
     assert_eq!(aao_engine::audio_ffi::aao_audio_stop(), 0);
 }
+
+#[test]
+fn c_abi_loads_slide_hold_loop_and_clears_slot() {
+    let Some(tap_path) = real_keysound() else {
+        eprintln!("[skip] real keysound asset not found under .local-assets/");
+        return;
+    };
+    let hold_path = tap_path.with_file_name("SE_RHYTHM_TAP_LONG.mp3");
+    if !hold_path.is_file() {
+        return;
+    }
+
+    assert_eq!(aao_engine::audio_ffi::aao_audio_start(), 0);
+    let c_path =
+        CString::new(hold_path.to_string_lossy().as_bytes()).expect("path must not contain NUL");
+    // SAFETY: `c_path` is a valid NUL-terminated UTF-8 string.
+    assert_eq!(
+        unsafe { aao_engine::audio_ffi::aao_audio_load_slide_hold_loop(c_path.as_ptr()) },
+        0
+    );
+    // SAFETY: null clears the hold loop slot.
+    assert_eq!(
+        unsafe { aao_engine::audio_ffi::aao_audio_load_slide_hold_loop(core::ptr::null()) },
+        0
+    );
+    assert_eq!(aao_engine::audio_ffi::aao_audio_stop(), 0);
+}

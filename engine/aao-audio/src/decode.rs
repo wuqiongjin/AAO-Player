@@ -14,7 +14,7 @@ use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 
-use crate::pcm::{AudioBuffer, resample_stereo_interleaved};
+use crate::pcm::{AudioBuffer, prepare_seamless_hold_loop, resample_stereo_interleaved};
 
 /// Errors returned by audio decoding and backend operations.
 #[derive(Debug)]
@@ -64,7 +64,7 @@ pub fn decode_audio_file(
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
         hint.with_extension(ext);
     }
-    decode_media_source(Box::new(file), hint, target_sample_rate)
+    decode_media_source(Box::new(file), hint, target_sample_rate, false)
 }
 
 /// Decodes audio bytes in memory and resamples to `target_sample_rate` as interleaved stereo `f32`.
@@ -77,20 +77,39 @@ pub fn decode_audio_bytes(
     if let Some(ext) = hint_ext {
         hint.with_extension(ext);
     }
-    decode_media_source(Box::new(Cursor::new(bytes)), hint, target_sample_rate)
+    decode_media_source(Box::new(Cursor::new(bytes)), hint, target_sample_rate, false)
+}
+
+/// Decodes a loopable slide-hold sample with gapless codec trimming, resamples to
+/// `target_sample_rate`, and prepares a click-free, gap-free seamless loop buffer.
+pub fn decode_slide_hold_loop_file(
+    path: &Path,
+    target_sample_rate: u32,
+) -> Result<Arc<AudioBuffer>, AudioError> {
+    let file = File::open(path)?;
+    let mut hint = Hint::new();
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        hint.with_extension(ext);
+    }
+    let decoded = decode_media_source(Box::new(file), hint, target_sample_rate, true)?;
+    Ok(prepare_seamless_hold_loop(decoded))
 }
 
 fn decode_media_source(
     source: Box<dyn MediaSource>,
     hint: Hint,
     target_sample_rate: u32,
+    enable_gapless: bool,
 ) -> Result<Arc<AudioBuffer>, AudioError> {
     let mss = MediaSourceStream::new(source, Default::default());
     let probed = symphonia::default::get_probe()
         .format(
             &hint,
             mss,
-            &FormatOptions::default(),
+            &FormatOptions {
+                enable_gapless,
+                ..FormatOptions::default()
+            },
             &MetadataOptions::default(),
         )
         .map_err(|err| AudioError::Decode(err.to_string()))?;

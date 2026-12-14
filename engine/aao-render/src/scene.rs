@@ -8,9 +8,9 @@ use bytemuck::{Pod, Zeroable};
 
 use crate::assets::{JudgeKind, PackRect, VisualPackBundle};
 use crate::config::{RenderConfig, SafeInsetsPx};
-use crate::font::{RADIAL_CIRCLE_UV, SOFT_BEAM_UV, UvRect, WHITE_UV, glyph_uv, tick_triangle_uv};
+use crate::font::{LIFE_GAUGE_UV, RADIAL_CIRCLE_UV, RANK_TICK_UV, SOFT_BEAM_UV, UvRect, WHITE_UV, glyph_uv, rank_letter_uv};
 use crate::geometry::{
-    FieldMetrics, SIM_HOLD_RING_SQUASH, SIM_LANE_FLASH_ALPHA, SIM_LANE_FLASH_DURATION,
+    FieldMetrics, HudLayout, SIM_HOLD_RING_SQUASH, SIM_LANE_FLASH_ALPHA, SIM_LANE_FLASH_DURATION,
     SIM_SPRITE_EFFECT_DURATION, ScreenRect, StageTier, approach_a, approach_seconds,
     combo_pop_scale, ease_in_cubic, ease_out_cubic, is_visual_in_window,
 };
@@ -84,6 +84,25 @@ impl SpriteBatchList {
     }
 
     #[inline]
+    fn append_batch_vertices(&mut self, slot: TextureSlot, blend: BlendKind, count: u32) {
+        let start = self.vertices.len() as u32 - count;
+        if let Some(last) = self.batches.last_mut()
+            && last.slot == slot
+            && last.blend == blend
+            && last.vertex_start + last.vertex_count == start
+        {
+            last.vertex_count += count;
+        } else {
+            self.batches.push(SpriteBatch {
+                slot,
+                blend,
+                vertex_start: start,
+                vertex_count: count,
+            });
+        }
+    }
+
+    #[inline]
     pub fn push_quad(
         &mut self,
         slot: TextureSlot,
@@ -120,27 +139,12 @@ impl SpriteBatchList {
         color: [f32; 4],
         mode: u32,
     ) {
-        let start = self.vertices.len() as u32;
         let v0 = SpriteVertex { pos: [pts[0].0, pts[0].1], uv: [uvs[0].0, uvs[0].1], color, mode };
         let v1 = SpriteVertex { pos: [pts[1].0, pts[1].1], uv: [uvs[1].0, uvs[1].1], color, mode };
         let v2 = SpriteVertex { pos: [pts[2].0, pts[2].1], uv: [uvs[2].0, uvs[2].1], color, mode };
         let v3 = SpriteVertex { pos: [pts[3].0, pts[3].1], uv: [uvs[3].0, uvs[3].1], color, mode };
         self.vertices.extend_from_slice(&[v0, v1, v3, v1, v2, v3]);
-
-        if let Some(last) = self.batches.last_mut()
-            && last.slot == slot
-            && last.blend == blend
-            && last.vertex_start + last.vertex_count == start
-        {
-            last.vertex_count += 6;
-        } else {
-            self.batches.push(SpriteBatch {
-                slot,
-                blend,
-                vertex_start: start,
-                vertex_count: 6,
-            });
-        }
+        self.append_batch_vertices(slot, blend, 6);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -174,6 +178,144 @@ impl SpriteBatchList {
         );
     }
 
+    /// Emits a quad whose bottom-center pivot `(px, py)` is rotated by `angle_rad`
+    /// (matching Canvas2D `translate(px, py); rotate(angle); drawImage(..., -w/2, -h, w, h)`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_bottom_rotated_quad(
+        &mut self,
+        slot: TextureSlot,
+        blend: BlendKind,
+        px: f32,
+        py: f32,
+        w: f32,
+        h: f32,
+        angle_rad: f32,
+        uv: UvRect,
+        color: [f32; 4],
+        mode: u32,
+    ) {
+        if w <= 0.0 || h <= 0.0 || color[3] <= 0.001 {
+            return;
+        }
+        let (sin_a, cos_a) = angle_rad.sin_cos();
+        let hw = w * 0.5;
+        let corners = [(-hw, -h), (hw, -h), (hw, 0.0), (-hw, 0.0)];
+        let mut pts = [(0.0f32, 0.0f32); 4];
+        for (i, (lx, ly)) in corners.into_iter().enumerate() {
+            pts[i] = (px + lx * cos_a - ly * sin_a, py + lx * sin_a + ly * cos_a);
+        }
+        self.push_quad_pts(
+            slot,
+            blend,
+            pts,
+            [(uv.u0, uv.v0), (uv.u1, uv.v0), (uv.u1, uv.v1), (uv.u0, uv.v1)],
+            color,
+            mode,
+        );
+    }
+
+    /// Emits a rounded rectangle clipped horizontally to `clip_right_x` with interpolated UVs.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_rounded_rect(
+        &mut self,
+        slot: TextureSlot,
+        blend: BlendKind,
+        rect: ScreenRect,
+        clip_right_x: f32,
+        radius: f32,
+        uv: UvRect,
+        color: [f32; 4],
+    ) {
+        if rect.w <= 0.0 || rect.h <= 0.0 || clip_right_x <= rect.x {
+            return;
+        }
+        let max_x = clip_right_x.min(rect.right());
+        let r = radius.clamp(0.0, (rect.w * 0.5).min(rect.h * 0.5));
+        if r <= 0.5 {
+            let t_max = ((max_x - rect.x) / rect.w).clamp(0.0, 1.0);
+            let u1 = uv.u0 + (uv.u1 - uv.u0) * t_max;
+            let v0 = SpriteVertex { pos: [rect.x, rect.y], uv: [uv.u0, uv.v0], color, mode: 0 };
+            let v1 = SpriteVertex { pos: [max_x, rect.y], uv: [u1, uv.v0], color, mode: 0 };
+            let v2 = SpriteVertex { pos: [max_x, rect.bottom()], uv: [u1, uv.v1], color, mode: 0 };
+            let v3 = SpriteVertex { pos: [rect.x, rect.bottom()], uv: [uv.u0, uv.v1], color, mode: 0 };
+            self.vertices.extend_from_slice(&[v0, v1, v3, v1, v2, v3]);
+            self.append_batch_vertices(slot, blend, 6);
+            return;
+        }
+
+        let x0 = rect.x;
+        let y0 = rect.y;
+        let x1 = rect.right();
+        let y1 = rect.bottom();
+        let mut vert_count = 0u32;
+
+        let make_v = |px: f32, py: f32| -> SpriteVertex {
+            let cx = px.clamp(x0, max_x);
+            let tx = ((cx - x0) / rect.w).clamp(0.0, 1.0);
+            let ty = ((py - y0) / rect.h).clamp(0.0, 1.0);
+            SpriteVertex {
+                pos: [cx, py],
+                uv: [uv.u0 + (uv.u1 - uv.u0) * tx, uv.v0 + (uv.v1 - uv.v0) * ty],
+                color,
+                mode: 0,
+            }
+        };
+
+        let mut push_tri = |a: (f32, f32), b: (f32, f32), c: (f32, f32)| {
+            let ca = (a.0.clamp(x0, max_x), a.1);
+            let cb = (b.0.clamp(x0, max_x), b.1);
+            let cc = (c.0.clamp(x0, max_x), c.1);
+            let area2 = (cb.0 - ca.0) * (cc.1 - ca.1) - (cb.1 - ca.1) * (cc.0 - ca.0);
+            if area2.abs() <= 1e-4 {
+                return;
+            }
+            self.vertices.push(make_v(ca.0, ca.1));
+            self.vertices.push(make_v(cb.0, cb.1));
+            self.vertices.push(make_v(cc.0, cc.1));
+            vert_count += 3;
+        };
+
+        let mut push_box = |bx0: f32, by0: f32, bx1: f32, by1: f32| {
+            let cx0 = bx0.clamp(x0, max_x);
+            let cx1 = bx1.clamp(x0, max_x);
+            if cx1 - cx0 <= 1e-3 || by1 - by0 <= 1e-3 {
+                return;
+            }
+            push_tri((cx0, by0), (cx1, by0), (cx0, by1));
+            push_tri((cx1, by0), (cx1, by1), (cx0, by1));
+        };
+
+        let ix0 = x0 + r;
+        let ix1 = x1 - r;
+        let iy0 = y0 + r;
+        let iy1 = y1 - r;
+
+        push_box(ix0, y0, ix1, y1);
+        push_box(x0, iy0, ix0, iy1);
+        push_box(ix1, iy0, x1, iy1);
+
+        const SEGMENTS: usize = 5;
+        let corners = [
+            (ix0, iy0, std::f32::consts::PI, std::f32::consts::PI * 1.5),
+            (ix1, iy0, std::f32::consts::PI * 1.5, std::f32::consts::TAU),
+            (ix1, iy1, 0.0, std::f32::consts::FRAC_PI_2),
+            (ix0, iy1, std::f32::consts::FRAC_PI_2, std::f32::consts::PI),
+        ];
+        for (cx, cy, a0, a1) in corners {
+            for s in 0..SEGMENTS {
+                let t0 = a0 + (a1 - a0) * (s as f32 / SEGMENTS as f32);
+                let t1 = a0 + (a1 - a0) * ((s + 1) as f32 / SEGMENTS as f32);
+                let p0 = (cx + r * t0.cos(), cy + r * t0.sin());
+                let p1 = (cx + r * t1.cos(), cy + r * t1.sin());
+                push_tri((cx, cy), p0, p1);
+            }
+        }
+
+        if vert_count > 0 {
+            self.append_batch_vertices(slot, blend, vert_count);
+        }
+    }
+
     pub fn push_bitmap_text(
         &mut self,
         text: &str,
@@ -183,6 +325,19 @@ impl SpriteBatchList {
         color: [f32; 4],
         align_right: bool,
     ) {
+        self.push_bitmap_text_aligned(text, x, y, char_h, color, if align_right { 1.0 } else { 0.0 });
+    }
+
+    /// Draws `text` with horizontal alignment `align` (`0.0` = left, `0.5` = center, `1.0` = right).
+    pub fn push_bitmap_text_aligned(
+        &mut self,
+        text: &str,
+        x: f32,
+        y: f32,
+        char_h: f32,
+        color: [f32; 4],
+        align: f32,
+    ) {
         let char_w = char_h * (5.0 / 7.0);
         let step = char_w * 1.25;
         let total_w = if text.is_empty() {
@@ -190,7 +345,7 @@ impl SpriteBatchList {
         } else {
             (text.len() as f32) * step - (step - char_w)
         };
-        let mut cur_x = if align_right { x - total_w } else { x };
+        let mut cur_x = x - total_w * align;
         for b in text.bytes() {
             if b != b' ' {
                 self.push_quad(
@@ -234,10 +389,28 @@ pub struct FrameTelemetry {
     pub wait_ms: f32,
 }
 
+#[derive(Debug, Clone, Copy)]
+enum EffectRecipe {
+    Tap,
+    Flick,
+    Skill,
+    Directional { dir_sign: f32 },
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ActiveHitEffect {
+    cx: f32,
+    cy: f32,
+    age: f32,
+    tint: [f32; 3],
+    recipe: EffectRecipe,
+}
+
 pub struct SceneFrame {
     pub pre_band: SpriteBatchList,
     pub post_band: SpriteBatchList,
     visible_notes: Vec<(usize, f64)>,
+    active_effects: Vec<ActiveHitEffect>,
     text_buf: String,
 }
 
@@ -253,6 +426,7 @@ impl SceneFrame {
             pre_band: SpriteBatchList::with_capacity(),
             post_band: SpriteBatchList::with_capacity(),
             visible_notes: Vec::with_capacity(256),
+            active_effects: Vec::with_capacity(48),
             text_buf: String::with_capacity(96),
         }
     }
@@ -276,6 +450,7 @@ impl SceneFrame {
         self.pre_band.clear();
         self.post_band.clear();
         self.visible_notes.clear();
+        self.active_effects.clear();
 
         let now_sec = telemetry.now_sec;
         let duration = approach_seconds(config.note_speed);
@@ -409,7 +584,7 @@ impl SceneFrame {
             }
             self.emit_notes(chart, packs, tex_dims, metrics, config, now_sec, now_visual, duration);
             if config.auto_play {
-                self.emit_auto_effects_and_holds(chart, tex_dims, metrics, now_sec);
+                self.emit_auto_effects_and_holds(chart, packs, tex_dims, metrics, config, now_sec);
             }
         }
 
@@ -686,103 +861,303 @@ impl SceneFrame {
         }
     }
 
+    /// Emits AAO-Editor-aligned hit effects (`SIM_SPRITE_EFFECT`, 0.6s) and hold effects
+    /// (flat hold cap + `connectionRing` + dual counter-rotating `rotatingRing`s) in 3 O(1) batches.
     fn emit_auto_effects_and_holds(
         &mut self,
         chart: &CompiledPlayChart,
+        packs: &VisualPackBundle,
         tex_dims: &TextureDimensions,
         metrics: &FieldMetrics,
+        config: RenderConfig,
         now_sec: f64,
     ) {
+        let su = metrics.lane_width * metrics.note_size;
         let has_particles = tex_dims.loaded[TextureSlot::Particles as usize];
-        let tile_uv = |col: u32, row: u32| UvRect {
-            u0: (col as f32) * 0.25,
-            v0: (row as f32) * 0.25,
-            u1: ((col + 1) as f32) * 0.25,
-            v1: ((row + 1) as f32) * 0.25,
-        };
+        let note_loaded = tex_dims.loaded[TextureSlot::NoteAtlas as usize];
+        let note_aw = packs.note_skin.atlas_width.max(tex_dims.dims[TextureSlot::NoteAtlas as usize].0).max(1);
+        let note_ah = packs.note_skin.atlas_height.max(tex_dims.dims[TextureSlot::NoteAtlas as usize].1).max(1);
 
+        // Pass 1: Active hold cap notes beneath the hold rings (Ticket 16 #8 / AAO-Editor `drawHoldEffects`).
+        let flat_long = packs
+            .note_skin
+            .sprites
+            .long
+            .get(3)
+            .copied()
+            .flatten()
+            .or_else(|| packs.note_skin.sprites.long.iter().flatten().copied().next());
+        for band in &chart.bands {
+            if band.t0 == band.t1 {
+                continue;
+            }
+            let t_lo = band.t0.min(band.t1);
+            let t_hi = band.t0.max(band.t1);
+            if now_sec > t_lo && now_sec <= t_hi {
+                let lane = band.lane_at_time(now_sec);
+                let sprite = if band.hold_among {
+                    packs.note_skin.sprites.slide_among.or(flat_long)
+                } else {
+                    flat_long
+                };
+                let rect = metrics.note_rect(
+                    lane,
+                    1.0,
+                    sprite.map_or(308.0, |r| r.w),
+                    sprite.map_or(120.0, |r| r.h),
+                );
+                self.emit_note_sprite(
+                    note_loaded,
+                    TextureSlot::NoteAtlas,
+                    note_aw,
+                    note_ah,
+                    sprite,
+                    rect,
+                    [0.30, 0.94, 0.56, 1.0],
+                );
+            }
+        }
+
+        // Gather active hit effects inside the 0.6s window.
         let mut idx = chart.notes.partition_point(|n| n.real_seconds <= now_sec);
-        let mut emitted = 0usize;
-        while idx > 0 && emitted < 48 {
+        while idx > 0 && self.active_effects.len() < 48 {
             idx -= 1;
             let note = &chart.notes[idx];
             let age = now_sec - note.real_seconds;
             if age > SIM_SPRITE_EFFECT_DURATION {
                 break;
             }
-            emitted += 1;
-            let p = (age / SIM_SPRITE_EFFECT_DURATION).clamp(0.0, 1.0) as f32;
-            let fade = 1.0 - ease_in_cubic(p);
-            let expand = ease_out_cubic(p);
-            let cx = metrics.lane_center_x(note.lane, 1.0);
-            let cy = metrics.lane_height;
-            let tint = match note.kind {
+            let (recipe, tint) = match note.kind {
                 CompiledNoteKind::Single { flick: true, .. }
-                | CompiledNoteKind::SlideNode { flick: true, .. } => [1.0, 0.32, 0.68],
+                | CompiledNoteKind::SlideNode { flick: true, .. } => {
+                    (EffectRecipe::Flick, [1.0, 156.0 / 255.0, 184.0 / 255.0])
+                }
                 CompiledNoteKind::Single { skill: true, .. }
-                | CompiledNoteKind::SlideNode { skill: true, .. } => [1.0, 0.88, 0.25],
-                CompiledNoteKind::Directional { direction: Direction::Left, .. } => [0.76, 0.44, 1.0],
-                CompiledNoteKind::Directional { direction: Direction::Right, .. } => [1.0, 0.62, 0.22],
-                _ => [0.24, 0.90, 1.0],
+                | CompiledNoteKind::SlideNode { skill: true, .. } => {
+                    (EffectRecipe::Skill, [1.0, 1.0, 64.0 / 255.0])
+                }
+                CompiledNoteKind::Directional { direction, .. } => {
+                    let is_right = match direction {
+                        Direction::Right => !config.mirror,
+                        Direction::Left => config.mirror,
+                    };
+                    if is_right {
+                        (EffectRecipe::Directional { dir_sign: 1.0 }, [250.0 / 255.0, 196.0 / 255.0, 170.0 / 255.0])
+                    } else {
+                        (EffectRecipe::Directional { dir_sign: -1.0 }, [214.0 / 255.0, 180.0 / 255.0, 250.0 / 255.0])
+                    }
+                }
+                _ => (EffectRecipe::Tap, [124.0 / 255.0, 225.0 / 255.0, 225.0 / 255.0]),
             };
-            let rw = metrics.lane_width * metrics.note_size * (1.2 + 1.8 * expand);
-            let rh = rw * SIM_HOLD_RING_SQUASH;
-            if has_particles {
-                self.post_band.push_quad(
-                    TextureSlot::Particles,
-                    BlendKind::Additive,
-                    ScreenRect::new(cx - rw * 0.5, cy - rh * 0.5, rw, rh),
-                    tile_uv(0, 1),
-                    [tint[0], tint[1], tint[2], 0.85 * fade],
-                    1,
-                );
-            } else {
-                self.post_band.push_quad(
+            self.active_effects.push(ActiveHitEffect {
+                cx: metrics.lane_center_x(note.lane, 1.0),
+                cy: metrics.lane_height,
+                age: age as f32,
+                tint,
+                recipe,
+            });
+        }
+
+        let push_centered_radial =
+            |list: &mut SpriteBatchList, cx: f32, cy: f32, w_u: f32, h_u: f32, col: [f32; 3], alpha: f32| {
+                let rw = w_u * su;
+                let rh = h_u * su;
+                list.push_quad(
                     TextureSlot::Procedural,
                     BlendKind::Additive,
                     ScreenRect::new(cx - rw * 0.5, cy - rh * 0.5, rw, rh),
                     RADIAL_CIRCLE_UV,
-                    [tint[0], tint[1], tint[2], 0.7 * fade],
+                    [col[0], col[1], col[2], alpha],
                     0,
                 );
+            };
+
+        let push_flick_circle_pair = |list: &mut SpriteBatchList, fx: ActiveHitEffect| {
+            let u = (fx.age / 0.2).clamp(0.0, 1.0);
+            let w_u = 1.5 * (1.0 - u);
+            push_centered_radial(list, fx.cx, fx.cy, w_u, 2.0 * (1.0 + 4.0 * u), fx.tint, 1.0);
+            push_centered_radial(list, fx.cx, fx.cy, w_u, 2.0, [1.0, 1.0, 1.0], 1.0);
+        };
+
+        // Pass 2: All Procedural Additive radial-circle layers (`circle` / `white` / `flickCircle` / `dirSweep`).
+        for i in 0..self.active_effects.len() {
+            let fx = self.active_effects[i];
+            match fx.recipe {
+                EffectRecipe::Tap => {
+                    let p = (fx.age / 0.6).clamp(0.0, 1.0);
+                    let e = ease_out_cubic(p);
+                    push_centered_radial(&mut self.post_band, fx.cx, fx.cy, 2.25 * e, 1.5 * e, fx.tint, 0.5 * (1.0 - ease_in_cubic(p)));
+                    if fx.age < 0.3 {
+                        let pw = (fx.age / 0.3).clamp(0.0, 1.0);
+                        let ew = ease_out_cubic(pw);
+                        push_centered_radial(&mut self.post_band, fx.cx, fx.cy, 2.25 * ew, 1.5 * ew, [1.0, 1.0, 1.0], 0.5 * (1.0 - ease_in_cubic(pw)));
+                    }
+                }
+                EffectRecipe::Flick if fx.age < 0.2 => push_flick_circle_pair(&mut self.post_band, fx),
+                EffectRecipe::Skill if fx.age < 0.3 => {
+                    let pw = (fx.age / 0.3).clamp(0.0, 1.0);
+                    let ew = ease_out_cubic(pw);
+                    push_centered_radial(&mut self.post_band, fx.cx, fx.cy, 2.25 * ew, 1.5 * ew, [1.0, 1.0, 1.0], 0.5 * (1.0 - ease_in_cubic(pw)));
+                }
+                EffectRecipe::Directional { dir_sign } if fx.age < 0.2 => {
+                    let u = (fx.age / 0.2).clamp(0.0, 1.0);
+                    let t = ease_out_cubic(u);
+                    let sweep_a = (1.0 - t).clamp(0.0, 1.0);
+                    let angle = std::f32::consts::FRAC_PI_3 * dir_sign;
+                    let sw = 1.5 * t * su;
+                    let sh = 4.0 * t * su;
+                    for col in [[fx.tint[0], fx.tint[1], fx.tint[2], sweep_a], [1.0, 1.0, 1.0, sweep_a]] {
+                        self.post_band.push_bottom_rotated_quad(
+                            TextureSlot::Procedural,
+                            BlendKind::Additive,
+                            fx.cx,
+                            fx.cy,
+                            sw,
+                            sh,
+                            angle,
+                            RADIAL_CIRCLE_UV,
+                            col,
+                            0,
+                        );
+                    }
+                    push_flick_circle_pair(&mut self.post_band, fx);
+                }
+                _ => {}
             }
         }
 
+        // Pass 3: All `particles.png` Additive tiles (`beam`, `slot`, `skillBeam`, `star`, `arrow`, `ring`) + hold rings.
+        let tile_uv = |col: u32, row: u32| UvRect {
+            u0: (col as f32) * 0.25,
+            v0: (row as f32) * 0.25,
+            u1: ((col + 1) as f32) * 0.25,
+            v1: ((row + 1) as f32) * 0.25,
+        };
+        let p_slot = if has_particles { TextureSlot::Particles } else { TextureSlot::Procedural };
+        let p_mode = if has_particles { 1 } else { 0 };
+        let p_uv = |col: u32, row: u32| -> UvRect {
+            if has_particles { tile_uv(col, row) } else { RADIAL_CIRCLE_UV }
+        };
+
+        for i in 0..self.active_effects.len() {
+            let fx = self.active_effects[i];
+            let p6 = (fx.age / 0.6).clamp(0.0, 1.0);
+            let e6 = ease_out_cubic(p6);
+            let ring_a = 0.8 * (1.0 - ease_in_cubic(p6));
+
+            match fx.recipe {
+                EffectRecipe::Tap => {
+                    if fx.age < 0.4 {
+                        let a = 1.0 - ease_in_cubic((fx.age / 0.4).clamp(0.0, 1.0));
+                        let bw = 1.33 * su;
+                        let bh = 2.0 * su;
+                        self.post_band.push_quad(p_slot, BlendKind::Additive, ScreenRect::new(fx.cx - bw * 0.5, fx.cy - bh, bw, bh), p_uv(0, 0), [fx.tint[0], fx.tint[1], fx.tint[2], a], p_mode);
+                        self.post_band.push_quad(p_slot, BlendKind::Additive, ScreenRect::new(fx.cx - su * 0.5, fx.cy - su * 0.5, su, su), p_uv(1, 0), [fx.tint[0], fx.tint[1], fx.tint[2], a], p_mode);
+                    }
+                    let rw2 = 2.4 * e6 * su;
+                    let rh2 = 1.6 * e6 * su;
+                    self.post_band.push_quad(p_slot, BlendKind::Additive, ScreenRect::new(fx.cx - rw2 * 0.5, fx.cy - rh2 * 0.5, rw2, rh2), p_uv(2, 0), [fx.tint[0], fx.tint[1], fx.tint[2], ring_a], p_mode);
+                }
+                EffectRecipe::Flick => {
+                    if fx.age < 0.4 {
+                        let a = 1.0 - ease_in_cubic((fx.age / 0.4).clamp(0.0, 1.0));
+                        self.post_band.push_quad(p_slot, BlendKind::Additive, ScreenRect::new(fx.cx - su * 0.5, fx.cy - su * 0.5, su, su), p_uv(1, 0), [fx.tint[0], fx.tint[1], fx.tint[2], a], p_mode);
+                    }
+                }
+                EffectRecipe::Skill => {
+                    if fx.age < 0.4 {
+                        let a = 1.0 - ease_in_cubic((fx.age / 0.4).clamp(0.0, 1.0));
+                        let bw = 0.6 * su;
+                        let bh = 1.5 * su;
+                        self.post_band.push_quad(p_slot, BlendKind::Additive, ScreenRect::new(fx.cx - bw * 0.5, fx.cy - bh, bw, bh), p_uv(3, 0), [fx.tint[0], fx.tint[1], fx.tint[2], a], p_mode);
+                        self.post_band.push_quad(p_slot, BlendKind::Additive, ScreenRect::new(fx.cx - su * 0.5, fx.cy - su * 0.5, su, su), p_uv(1, 0), [fx.tint[0], fx.tint[1], fx.tint[2], a], p_mode);
+                    }
+                    let sw = 2.25 * e6 * su;
+                    let sh = 1.5 * e6 * su;
+                    self.post_band.push_quad(p_slot, BlendKind::Additive, ScreenRect::new(fx.cx - sw * 0.5, fx.cy - sh * 0.5, sw, sh), p_uv(0, 1), [fx.tint[0], fx.tint[1], fx.tint[2], ring_a], p_mode);
+                }
+                EffectRecipe::Directional { dir_sign } => {
+                    let shift = e6 * dir_sign;
+                    let a_arrow = 1.0 - ease_in_cubic(p6);
+                    self.post_band.push_bottom_rotated_quad(
+                        p_slot,
+                        BlendKind::Additive,
+                        fx.cx + shift * metrics.lane_width,
+                        fx.cy,
+                        su,
+                        su,
+                        std::f32::consts::FRAC_PI_2 * dir_sign,
+                        p_uv(1, 1),
+                        [fx.tint[0], fx.tint[1], fx.tint[2], a_arrow],
+                        p_mode,
+                    );
+                }
+            }
+            // Common outer impact ring shared across all four hit recipes.
+            let rw = 3.0 * e6 * su;
+            let rh = 2.0 * e6 * su;
+            self.post_band.push_quad(
+                p_slot,
+                BlendKind::Additive,
+                ScreenRect::new(fx.cx - rw * 0.5, fx.cy - rh * 0.5, rw, rh),
+                p_uv(2, 0),
+                [fx.tint[0], fx.tint[1], fx.tint[2], ring_a],
+                p_mode,
+            );
+        }
+
+        // Hold rings (`connectionRing` + counter-rotating `rotatingRing` pair: 1.0x and 0.75x).
         let spin_rad = ((now_sec * std::f64::consts::TAU) % std::f64::consts::TAU) as f32;
         for band in &chart.bands {
+            if band.t0 == band.t1 {
+                continue;
+            }
             let t_lo = band.t0.min(band.t1);
             let t_hi = band.t0.max(band.t1);
-            if now_sec >= t_lo && now_sec <= t_hi {
+            if now_sec > t_lo && now_sec <= t_hi {
                 let cx = metrics.lane_center_x(band.lane_at_time(now_sec), 1.0);
                 let cy = metrics.lane_height;
-                let r = metrics.lane_width * metrics.note_size;
                 if has_particles {
                     self.post_band.push_quad(
                         TextureSlot::Particles,
                         BlendKind::Additive,
-                        ScreenRect::new(cx - r * 0.9, cy - r * 0.6, r * 1.8, r * 1.2),
+                        ScreenRect::new(cx - su * 0.9, cy - su * 0.6, su * 1.8, su * 1.2),
                         tile_uv(2, 1),
-                        [1.0, 1.0, 1.0, 0.95],
+                        [1.0, 1.0, 1.0, 1.0],
                         0,
+                    );
+                    let cyan = [124.0 / 255.0, 225.0 / 255.0, 225.0 / 255.0, 1.0];
+                    self.post_band.push_rotated_quad(
+                        TextureSlot::Particles,
+                        BlendKind::Additive,
+                        cx,
+                        cy,
+                        su,
+                        su,
+                        spin_rad,
+                        SIM_HOLD_RING_SQUASH,
+                        tile_uv(3, 1),
+                        cyan,
+                        1,
                     );
                     self.post_band.push_rotated_quad(
                         TextureSlot::Particles,
                         BlendKind::Additive,
                         cx,
                         cy,
-                        r,
-                        r,
-                        spin_rad,
+                        su * 0.75,
+                        su * 0.75,
+                        -spin_rad,
                         SIM_HOLD_RING_SQUASH,
                         tile_uv(3, 1),
-                        [0.30, 0.96, 0.72, 0.95],
+                        cyan,
                         1,
                     );
                 } else {
                     self.post_band.push_quad(
                         TextureSlot::Procedural,
                         BlendKind::Additive,
-                        ScreenRect::new(cx - r * 0.8, cy - r * 0.55, r * 1.6, r * 1.1),
+                        ScreenRect::new(cx - su * 0.8, cy - su * 0.55, su * 1.6, su * 1.1),
                         RADIAL_CIRCLE_UV,
                         [0.30, 0.96, 0.72, 0.8],
                         0,
@@ -806,11 +1181,10 @@ impl SceneFrame {
     ) {
         let now_sec = telemetry.now_sec;
         let insets = safe_insets.sanitized();
-        let usable_w = (metrics.surface_w - insets.left - insets.right).max(320.0);
-        let s = (usable_w / 1920.0).min(metrics.surface_h / 1080.0);
-        let top_y = insets.top + 22.0 * s;
+        let hud = HudLayout::compute(metrics, insets);
+        let s = hud.scale;
 
-        let (hits, total_notes, last_hit_age) = match chart {
+        let (hits, total_notes, last_hit_age, last_hit_stacked) = match chart {
             Some(c) if config.auto_play => {
                 let count = c.notes.partition_point(|n| n.real_seconds <= now_sec);
                 let age = if count > 0 {
@@ -818,10 +1192,12 @@ impl SceneFrame {
                 } else {
                     None
                 };
-                (count, c.playable_note_count.max(1), age)
+                let stacked = count >= 2
+                    && (c.notes[count - 1].real_seconds - c.notes[count - 2].real_seconds) <= 1.0;
+                (count, c.playable_note_count.max(1), age, stacked)
             }
-            Some(c) => (0, c.playable_note_count.max(1), None),
-            None => (0, 1, None),
+            Some(c) => (0, c.playable_note_count.max(1), None, false),
+            None => (0, 1, None, false),
         };
         let score = if hits >= total_notes && total_notes > 0 {
             1_000_000u32
@@ -830,13 +1206,11 @@ impl SceneFrame {
         };
         let score_frac = (score as f32) / 1_000_000.0;
 
-        let box_x = insets.left + 28.0 * s;
-        let box_w = 652.0 * s;
-        let box_h = 105.0 * s;
+        // 1. Score bar frame (4-slice).
         if tex_dims.loaded[TextureSlot::ScoreBar as usize] {
             self.emit_four_slice(
                 TextureSlot::ScoreBar,
-                ScreenRect::new(box_x, top_y, box_w, box_h),
+                hud.score_box,
                 593.0,
                 132.0,
                 &[(0.0, 60.0, false), (60.0, 190.0, true), (250.0, 310.0, true), (560.0, 33.0, false)],
@@ -845,86 +1219,106 @@ impl SceneFrame {
             self.post_band.push_quad(
                 TextureSlot::Procedural,
                 BlendKind::Alpha,
-                ScreenRect::new(box_x, top_y, box_w, box_h),
+                hud.score_box,
                 WHITE_UV,
                 [0.10, 0.14, 0.22, 0.85],
                 0,
             );
         }
 
-        let band_x = box_x + box_w * (64.0 / 593.0);
-        let band_y = top_y + box_h * (10.0 / 132.0);
-        let band_w = box_w * (521.0 / 593.0);
-        let band_h = box_h * (41.0 / 132.0);
-        let fill_w = band_w * score_frac.clamp(0.0, 1.0);
+        // 2. Score fill bar (exact 4-slice trough + rounded corners + full tier window UV + min grain).
+        let band = hud.score_band;
+        let fill_w = if score == 0 {
+            0.0
+        } else {
+            (band.w * score_frac.clamp(0.0, 1.0)).max(band.h * 1.7).min(band.w)
+        };
         if fill_w > 1.0 {
             let (tier_u0, tier_u1) = score_tier_uv_window(score_frac);
+            let fill_rect = ScreenRect::new(band.x, band.y, fill_w, band.h);
+            let radius = band.h * 0.15;
             if tex_dims.loaded[TextureSlot::ScoreFill as usize] {
-                self.post_band.push_quad(
+                self.post_band.push_rounded_rect(
                     TextureSlot::ScoreFill,
                     BlendKind::Alpha,
-                    ScreenRect::new(band_x, band_y, fill_w, band_h),
-                    UvRect {
-                        u0: tier_u0,
-                        v0: 0.0,
-                        u1: tier_u0 + (tier_u1 - tier_u0) * score_frac.clamp(0.0, 1.0),
-                        v1: 1.0,
-                    },
+                    fill_rect,
+                    fill_rect.right(),
+                    radius,
+                    UvRect { u0: tier_u0, v0: 0.0, u1: tier_u1, v1: 1.0 },
                     [1.0; 4],
-                    0,
                 );
             } else {
-                self.post_band.push_quad(
+                self.post_band.push_rounded_rect(
                     TextureSlot::Procedural,
                     BlendKind::Alpha,
-                    ScreenRect::new(band_x, band_y, fill_w, band_h),
+                    fill_rect,
+                    fill_rect.right(),
+                    radius,
                     WHITE_UV,
                     [0.92, 0.30, 0.56, 0.95],
-                    0,
                 );
             }
             if score_frac >= 0.90 && tex_dims.loaded[TextureSlot::StarFlow as usize] {
-                let star_sz = 18.0 * s;
-                for k in 0..6 {
-                    let phase = ((now_sec as f32 * 0.45 + (k as f32) / 6.0) % 1.0) * fill_w;
-                    let sx = band_x + phase - star_sz * 0.5;
-                    let sy = band_y + band_h * (0.25 + 0.5 * (((k * 37) % 10) as f32 / 10.0)) - star_sz * 0.5;
+                let star_sz = (17.0 * s).min(band.h * 0.85);
+                let usable_span = (fill_w - star_sz).max(1.0);
+                for k in 0..8 {
+                    let speed = 0.22 + (((k * 37) % 11) as f32 / 11.0) * 0.26;
+                    let phase = ((now_sec as f32 * speed + (k as f32) / 8.0) % 1.0) * usable_span;
+                    let sx = band.x + phase;
+                    let sy = band.y + band.h * (0.18 + 0.64 * (((k * 29) % 5) as f32 / 5.0)) - star_sz * 0.5;
                     self.post_band.push_quad(
                         TextureSlot::StarFlow,
                         BlendKind::Additive,
                         ScreenRect::new(sx, sy, star_sz, star_sz),
                         FULL_UV,
-                        [1.0, 1.0, 1.0, 0.85],
+                        [1.0, 1.0, 1.0, 0.9],
                         0,
                     );
                 }
             }
         }
 
+        // 3. Smooth SDF tier letters ABOVE + downward `▽` ticks BELOW (Ticket 16 #4 + Round 2).
+        // Cell 36x44 has ~74% cap height so box height ~band.h * 0.72 matches AAO-Editor's visual height.
+        let glyph_h = (18.5 * s).min(band.h * 0.76);
+        let glyph_w = glyph_h * (36.0 / 44.0);
+        let tick_h = (9.5 * s).min(band.h * 0.36);
+        let tick_w = tick_h * (36.0 / 44.0);
+        let letter_y = band.y + band.h * 0.42 - glyph_h * 0.5;
+        let tick_y = band.y + band.h * 0.84 - tick_h * 0.5;
         for (thr, label) in [(0.06f32, "C"), (0.27, "B"), (0.48, "A"), (0.69, "S"), (0.90, "SS")] {
-            let tx = band_x + band_w * thr;
+            let tx = band.x + band.w * thr;
+            let bytes = label.as_bytes();
+            let step = glyph_w * 0.54;
+            let total_w = glyph_w + ((bytes.len().saturating_sub(1)) as f32) * step;
+            let x_start = tx - total_w * 0.5;
+            for (ci, &ch) in bytes.iter().enumerate() {
+                if let Some(uv) = rank_letter_uv(ch) {
+                    self.post_band.push_quad(
+                        TextureSlot::Procedural,
+                        BlendKind::Alpha,
+                        ScreenRect::new(x_start + (ci as f32) * step, letter_y, glyph_w, glyph_h),
+                        uv,
+                        [1.0, 1.0, 1.0, 0.90],
+                        0,
+                    );
+                }
+            }
             self.post_band.push_quad(
                 TextureSlot::Procedural,
                 BlendKind::Alpha,
-                ScreenRect::new(tx - 4.0 * s, band_y + 2.0 * s, 8.0 * s, 6.0 * s),
-                tick_triangle_uv(),
-                [1.0, 1.0, 1.0, 0.85],
+                ScreenRect::new(tx - tick_w * 0.5, tick_y, tick_w, tick_h),
+                RANK_TICK_UV,
+                [1.0, 1.0, 1.0, 0.88],
                 0,
-            );
-            self.post_band.push_bitmap_text(
-                label,
-                tx - (label.len() as f32) * 5.0 * s,
-                band_y + 12.0 * s,
-                13.0 * s,
-                [1.0, 1.0, 1.0, 0.8],
-                false,
             );
         }
 
+        // 4. 7-digit score.
         self.text_buf.clear();
         let _ = write!(&mut self.text_buf, "{score:07}");
-        let score_x = box_x + box_w * 0.14;
-        let score_y = top_y + box_h * 0.62;
+        let score_x = hud.score_box.x + hud.score_box.w * 0.12;
+        let score_y = hud.score_box.y + hud.score_box.h * 0.62;
         let digit_h = 28.0 * s;
         let digit_step = digit_h * (5.0 / 7.0) * 1.3;
         let mut seen_nonzero = false;
@@ -950,22 +1344,18 @@ impl SceneFrame {
             self.post_band.push_quad(
                 TextureSlot::AutoLive,
                 BlendKind::Alpha,
-                ScreenRect::new(box_x, top_y + box_h + 8.0 * s, w, h),
+                ScreenRect::new(hud.score_box.x, hud.score_box.bottom() + 8.0 * s, w, h),
                 FULL_UV,
                 [1.0; 4],
                 0,
             );
         }
 
-        let pause_sz = 78.0 * s;
-        let pause_x = metrics.surface_w - insets.right - 28.0 * s - pause_sz;
-        let life_w = 340.0 * s;
-        let life_h = 80.0 * s;
-        let life_x = pause_x - 16.0 * s - life_w;
+        // 5. Life bar frame + aligned rounded green gauge + `{life}/1000` green fraction text.
         if tex_dims.loaded[TextureSlot::LifeBar as usize] {
             self.emit_four_slice(
                 TextureSlot::LifeBar,
-                ScreenRect::new(life_x, top_y, life_w, life_h),
+                hud.life_box,
                 540.0,
                 115.0,
                 &[(0.0, 78.0, false), (78.0, 180.0, true), (258.0, 230.0, true), (488.0, 52.0, false)],
@@ -974,26 +1364,49 @@ impl SceneFrame {
             self.post_band.push_quad(
                 TextureSlot::Procedural,
                 BlendKind::Alpha,
-                ScreenRect::new(life_x, top_y, life_w, life_h),
+                hud.life_box,
                 WHITE_UV,
                 [0.10, 0.14, 0.22, 0.85],
                 0,
             );
         }
-        let gx = life_x + life_w * (82.0 / 540.0);
-        let gy = top_y + life_h * (13.0 / 115.0);
-        let gw = life_w * (443.0 / 540.0);
-        let gh = life_h * (42.0 / 115.0);
-        self.post_band.push_quad(TextureSlot::Procedural, BlendKind::Alpha, ScreenRect::new(gx, gy, gw, gh * 0.46), WHITE_UV, [0.43, 1.0, 0.41, 1.0], 0);
-        self.post_band.push_quad(TextureSlot::Procedural, BlendKind::Alpha, ScreenRect::new(gx, gy + gh * 0.46, gw, gh * 0.54), WHITE_UV, [0.28, 0.67, 0.26, 1.0], 0);
-        self.post_band.push_bitmap_text("1000", life_x + life_w * 0.88, top_y + life_h * 0.65, 18.0 * s, [0.20, 0.22, 0.28, 0.95], true);
+        let max_life = config.max_life.max(1);
+        let life = config.life.min(max_life);
+        let life_frac = (life as f32) / (max_life as f32);
+        let life_rect = hud.life_fill_max;
+        let life_clip_right = life_rect.x + life_rect.w * life_frac;
+        if life > 0 {
+            self.post_band.push_rounded_rect(
+                TextureSlot::Procedural,
+                BlendKind::Alpha,
+                life_rect,
+                life_clip_right,
+                hud.life_fill_radius,
+                LIFE_GAUGE_UV,
+                [1.0, 1.0, 1.0, 1.0],
+            );
+        }
+        self.text_buf.clear();
+        let _ = write!(&mut self.text_buf, "{life}/{max_life}");
+        let life_font_h = 18.0 * s;
+        let life_text_x = hud.life_box.right() - 14.0 * hud.life_ky;
+        let life_text_y = hud.life_box.y + hud.life_box.h * 0.79 - life_font_h * 0.5;
+        self.post_band.push_bitmap_text_aligned(
+            &self.text_buf,
+            life_text_x,
+            life_text_y,
+            life_font_h,
+            [0.235, 0.706, 0.290, 1.0],
+            1.0,
+        );
 
         if tex_dims.loaded[TextureSlot::Pause as usize] {
-            self.post_band.push_quad(TextureSlot::Pause, BlendKind::Alpha, ScreenRect::new(pause_x, top_y, pause_sz, pause_sz), FULL_UV, [1.0; 4], 0);
+            self.post_band.push_quad(TextureSlot::Pause, BlendKind::Alpha, hud.pause_box, FULL_UV, [1.0; 4], 0);
         }
 
+        // 6. Judge text (Preset B: `0.056 * design_h`, consistent across 4:3 tablets and 20:9 phones).
         if let Some(age) = last_hit_age
-            && age < 0.9
+            && age < 1.0
             && tex_dims.loaded[TextureSlot::JudgeAtlas as usize]
         {
             let kind = if config.auto_play { JudgeKind::Auto } else { JudgeKind::Perfect };
@@ -1002,26 +1415,31 @@ impl SceneFrame {
                 let jh = packs.game_ui.judge.height.max(tex_dims.dims[TextureSlot::JudgeAtlas as usize].1).max(1);
                 let (u0, v0, u1, v1) = region.uv_bounds(jw, jh);
                 let pop = combo_pop_scale(age);
-                let alpha = if age > 0.74 { ((0.9 - age) / 0.16).clamp(0.0, 1.0) as f32 } else { 1.0 };
-                let h = metrics.surface_h * 0.075 * pop;
-                let w = h * (region.w / region.h.max(1.0));
-                let cx = metrics.center_x;
-                let cy = metrics.lane_height - metrics.surface_h * 0.11;
-                self.post_band.push_quad(
-                    TextureSlot::JudgeAtlas,
-                    BlendKind::Alpha,
-                    ScreenRect::new(cx - w * 0.5, cy - h * 0.5, w, h),
-                    UvRect { u0, v0, u1, v1 },
-                    [1.0, 1.0, 1.0, alpha],
-                    0,
-                );
+                let fade_in = if last_hit_stacked { 1.0 } else { (age / 0.04).clamp(0.0, 1.0) as f32 };
+                let fade_out = ((1.0 - age) / 0.16).clamp(0.0, 1.0) as f32;
+                let alpha = fade_in * fade_out;
+                if alpha > 0.002 {
+                    let h = metrics.design_h * 0.056 * pop;
+                    let w = h * (region.w / region.h.max(1.0));
+                    let cx = metrics.center_x;
+                    let cy = metrics.lane_height - metrics.design_h * 0.105;
+                    self.post_band.push_quad(
+                        TextureSlot::JudgeAtlas,
+                        BlendKind::Alpha,
+                        ScreenRect::new(cx - w * 0.5, cy - h * 0.5, w, h),
+                        UvRect { u0, v0, u1, v1 },
+                        [1.0, 1.0, 1.0, alpha],
+                        0,
+                    );
+                }
             }
         }
 
+        // 7. Right COMBO counter (Preset B: `anchor_y = 0.35 * surface_h`).
         if hits > 0 {
             let pop = last_hit_age.map_or(1.0, combo_pop_scale);
             let anchor_x = metrics.center_x + metrics.design_w * 0.36;
-            let anchor_y = metrics.surface_h * 0.44;
+            let anchor_y = metrics.surface_h * 0.35;
             let digit_w = metrics.surface_h * 0.088 * pop;
             let digit_h = metrics.surface_h * 0.118 * pop;
             self.text_buf.clear();
@@ -1041,7 +1459,7 @@ impl SceneFrame {
                     );
                 }
             } else {
-                self.post_band.push_bitmap_text(&self.text_buf, anchor_x + (count_digits as f32) * digit_w * 0.35, anchor_y - digit_h * 0.4, digit_h * 0.75, [1.0; 4], true);
+                self.post_band.push_bitmap_text_aligned(&self.text_buf, anchor_x, anchor_y - digit_h * 0.4, digit_h * 0.75, [1.0; 4], 0.5);
             }
             if tex_dims.loaded[TextureSlot::Combo as usize] {
                 let lh = metrics.surface_h * 0.048 * pop;
@@ -1152,3 +1570,4 @@ fn score_tier_uv_window(frac: f32) -> (f32, f32) {
         (0.0, 1.0)
     }
 }
+

@@ -5,7 +5,7 @@ use std::ffi::{CStr, CString};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use aao_audio::{AudioEngine, ClockAnchor, ClockAnchorSlot, IosSessionMetrics, KeySoundId, PlaybackRateMode, decode_audio_file};
+use aao_audio::{AudioEngine, ClockAnchor, ClockAnchorSlot, IosSessionMetrics, KeySoundId, PlaybackRateMode, decode_audio_file, decode_slide_hold_loop_file};
 
 static AUDIO_ENGINE: OnceLock<Mutex<AudioEngine>> = OnceLock::new();
 
@@ -196,7 +196,7 @@ pub unsafe extern "C" fn aao_audio_load_key_sound(id: u8, path: *const c_char) -
         Some(path) => {
             // Decode and resample outside Mutex<AudioEngine> so 120Hz gameplay key-sound triggers never block.
             let target_sr = with_engine(|engine| engine.output_sample_rate()).unwrap_or(48_000);
-            let Ok(buffer) = decode_audio_file(&path, target_sr) else {
+            let Ok(buffer) = load_key_sound_buffer(&path, target_sr) else {
                 return -1;
             };
             with_engine(|engine| engine.swap_key_sound_buffer(slot, Some(buffer)))
@@ -204,6 +204,22 @@ pub unsafe extern "C" fn aao_audio_load_key_sound(id: u8, path: *const c_char) -
                 .unwrap_or(-1)
         }
     }
+}
+
+#[inline]
+fn load_key_sound_buffer(
+    path: &std::path::Path,
+    target_sr: u32,
+) -> Result<std::sync::Arc<aao_audio::AudioBuffer>, aao_audio::AudioError> {
+    decode_audio_file(path, target_sr)
+}
+
+#[inline]
+fn load_slide_hold_buffer(
+    path: &std::path::Path,
+    target_sr: u32,
+) -> Result<std::sync::Arc<aao_audio::AudioBuffer>, aao_audio::AudioError> {
+    decode_slide_hold_loop_file(path, target_sr)
 }
 
 /// Loads the optional slide-hold loop sample. `path == NULL` or `""` keeps the channel silent.
@@ -222,7 +238,7 @@ pub unsafe extern "C" fn aao_audio_load_slide_hold_loop(path: *const c_char) -> 
         }
         Some(path) => {
             let target_sr = with_engine(|engine| engine.output_sample_rate()).unwrap_or(48_000);
-            let Ok(buffer) = decode_audio_file(&path, target_sr) else {
+            let Ok(buffer) = load_slide_hold_buffer(&path, target_sr) else {
                 return -1;
             };
             with_engine(|engine| engine.swap_slide_hold_loop_buffer(Some(buffer)))
@@ -353,4 +369,37 @@ pub extern "C" fn aao_audio_ios_route_change(
         output_latency_sec,
     };
     let _ = with_engine(|engine| engine.on_ios_route_change(metrics));
+}
+
+#[cfg(test)]
+mod ffi_loader_tests {
+    use super::*;
+    use std::ffi::CString;
+
+    #[test]
+    fn load_key_sound_keeps_raw_oneshot_while_hold_trims_loop() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .unwrap()
+            .join(".local-assets/packs/bundled/aao-packs/keysound/skin00");
+        let hold_path = root.join("SE_RHYTHM_TAP_LONG.mp3");
+        let tap_path = root.join("perfect.mp3");
+        if !hold_path.exists() || !tap_path.exists() {
+            return;
+        }
+        let target_sr = 48_000;
+        let raw_tap = decode_audio_file(&tap_path, target_sr).unwrap();
+        let raw_hold = decode_audio_file(&hold_path, target_sr).unwrap();
+        let loaded_tap = load_key_sound_buffer(&tap_path, target_sr).unwrap();
+        let loaded_hold = load_slide_hold_buffer(&hold_path, target_sr).unwrap();
+        assert_eq!(loaded_tap.frame_count(), raw_tap.frame_count());
+        assert!(loaded_hold.frame_count() < raw_hold.frame_count());
+
+        let c_tap = CString::new(tap_path.to_string_lossy().as_bytes()).unwrap();
+        let c_hold = CString::new(hold_path.to_string_lossy().as_bytes()).unwrap();
+        assert_eq!(unsafe { aao_audio_load_key_sound(0, c_tap.as_ptr()) }, 0);
+        assert_eq!(unsafe { aao_audio_load_slide_hold_loop(c_hold.as_ptr()) }, 0);
+        assert_eq!(unsafe { aao_audio_load_slide_hold_loop(core::ptr::null()) }, 0);
+    }
 }

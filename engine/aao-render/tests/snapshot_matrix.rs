@@ -19,9 +19,9 @@
 #[path = "support/snapshot_matrix.rs"]
 mod matrix;
 
-use aao_render::{FieldMetrics, StageTier};
+use aao_render::{FieldMetrics, HudLayout, StageTier};
 
-use matrix::{SNAPSHOT_MATRIX, Snapshot, SnapshotError, snapshot_config};
+use matrix::{SNAPSHOT_INSETS, SNAPSHOT_MATRIX, Snapshot, SnapshotError, snapshot_config};
 
 /// 官方实测标定值（[票 14] 与 `docs/research/official-stage-geometry.md` §1）。
 ///
@@ -210,9 +210,99 @@ fn probe_one(snapshot: &Snapshot) -> ProbeReport {
         None => problems.push(format!("y={field_row} 这一行找不到场地图")),
     }
 
+    // ---- 4. 顶栏 HUD（票 15 回填 + 票 16 口径锁测）----
+    let hud = HudLayout::compute(&metrics, SNAPSHOT_INSETS);
+    let usable_w = (width as f32 - SNAPSHOT_INSETS.left - SNAPSHOT_INSETS.right).max(1.0);
+    let expected_score_ratio = (652.0 / 1920.0) * match tier {
+        StageTier::Phone => CALIBRATED_LANE_RATIO_W_PHONE / CALIBRATED_LANE_RATIO_W_TABLET,
+        StageTier::Tablet => 1.0,
+    };
+    let actual_score_ratio = hud.score_box.w / usable_w;
+    if (actual_score_ratio - expected_score_ratio).abs() > 1e-4 {
+        problems.push(format!(
+            "HUD 顶栏档内占比漂移：score_box/usable_w = {actual_score_ratio:.5} vs 期望 {expected_score_ratio:.3}"
+        ));
+    }
+    if hud.top_y < SNAPSHOT_INSETS.top - 0.5
+        || hud.score_box.x < SNAPSHOT_INSETS.left - 0.5
+        || hud.pause_box.right() > width as f32 - SNAPSHOT_INSETS.right + 0.5
+    {
+        problems.push(format!(
+            "HUD 顶栏越过安全区：top_y={:.1}, score_x={:.1}, pause_right={:.1}",
+            hud.top_y,
+            hud.score_box.x,
+            hud.pause_box.right()
+        ));
+    }
+    if hud.score_box.right() >= hud.life_box.x || hud.life_box.right() >= hud.pause_box.x {
+        problems.push(format!(
+            "HUD 顶栏左右/暂停重叠：score_r={:.1}, life={:.1}..{:.1}, pause_x={:.1}",
+            hud.score_box.right(),
+            hud.life_box.x,
+            hud.life_box.right(),
+            hud.pause_box.x
+        ));
+    }
+    if hud.score_band.x < hud.score_box.x || hud.score_band.right() > hud.score_box.right()
+        || hud.life_fill_max.x < hud.life_box.x || hud.life_fill_max.right() > hud.life_box.right()
+    {
+        problems.push("HUD 内槽越出外框".to_string());
+    }
+    let score_mid_y = (hud.score_box.y + hud.score_box.h * 0.5).round() as u32;
+    let s_scan_x0 = (hud.score_box.x - 16.0).max(0.0).floor() as u32;
+    let s_scan_x1 = (hud.score_box.right() + 16.0).min(hud.life_box.x - 2.0).ceil() as u32;
+    let mut sbox_min = u32::MAX;
+    let mut sbox_max = 0u32;
+    for x in s_scan_x0..=s_scan_x1 {
+        let px = snapshot.pixel(x, score_mid_y);
+        if px[2] >= bg[2].saturating_add(20) {
+            sbox_min = sbox_min.min(x);
+            sbox_max = sbox_max.max(x);
+        }
+    }
+    if sbox_min == u32::MAX {
+        problems.push(format!("分数框 y={score_mid_y} 未检测到实绘像素"));
+    } else {
+        let measured_sw = (sbox_max - sbox_min + 1) as f32;
+        if (measured_sw - hud.score_box.w).abs() > 3.0 || (sbox_min as f32) < SNAPSHOT_INSETS.left - 1.0 {
+            problems.push(format!(
+                "分数框像素越界/宽度偏移：实测 x={sbox_min}..{sbox_max} (宽 {measured_sw:.1}) vs 期望 {:.1}..{:.1} (宽 {:.1})",
+                hud.score_box.x, hud.score_box.right(), hud.score_box.w
+            ));
+        }
+    }
+    let life_mid_y = (hud.life_fill_max.y + hud.life_fill_max.h * 0.5).round() as u32;
+    let scan_x0 = (hud.life_fill_max.x - 16.0).max(0.0).floor() as u32;
+    let scan_x1 = (hud.life_fill_max.right() + 16.0).min(width as f32 - 1.0).ceil() as u32;
+    let mut green_min = u32::MAX;
+    let mut green_max = 0u32;
+    for x in scan_x0..=scan_x1 {
+        let px = snapshot.pixel(x, life_mid_y);
+        if px[1] > px[0].saturating_add(40) && px[1] > px[2].saturating_add(40) {
+            green_min = green_min.min(x);
+            green_max = green_max.max(x);
+        }
+    }
+    if green_min == u32::MAX {
+        problems.push(format!("生命条 y={life_mid_y} 未检测到绿色填充"));
+    } else {
+        let measured_life_w = (green_max - green_min + 1) as f32;
+        if (measured_life_w - hud.life_fill_max.w).abs() > 3.0
+            || (green_min as f32 - hud.life_fill_max.x).abs() > 3.0
+        {
+            problems.push(format!(
+                "生命条像素未对齐内槽：实测 x={green_min}..{green_max} (宽 {measured_life_w:.1}) vs 期望 {:.1}..{:.1} (宽 {:.1})",
+                hud.life_fill_max.x,
+                hud.life_fill_max.right(),
+                hud.life_fill_max.w
+            ));
+        }
+    }
+
     ProbeReport {
         log: format!(
-            "{width}x{height} {tier:?} 判定线 {band_center:.2}/{expected_line:.2} 轨宽 {measured_lane:.3}/{expected_lane:.3}（残差 {measured_residual:.3}）"
+            "{width}x{height} {tier:?} 判定线 {band_center:.2}/{expected_line:.2} 轨宽 {measured_lane:.3}/{expected_lane:.3}（残差 {measured_residual:.3}） HUD_w={:.1}%",
+            actual_score_ratio * 100.0
         ),
         problems,
     }

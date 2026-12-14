@@ -13,7 +13,7 @@ use crate::backend::{
 };
 use crate::clock::{ClockAnchor, ClockAnchorSlot, SyntheticClock, host_time_ns};
 use crate::command::{AudioCommand, KeySoundId, PlaybackRateMode};
-use crate::decode::{AudioError, decode_audio_bytes, decode_audio_file};
+use crate::decode::{AudioError, decode_audio_bytes, decode_audio_file, decode_slide_hold_loop_file};
 use crate::mixer::{AudioMixer, create_mixer_channels};
 use crate::pcm::{AudioBuffer, synthesize_default_key_sound, synthesize_slide_hold_loop};
 
@@ -181,7 +181,7 @@ impl AudioEngine {
 
     pub fn load_slide_hold_loop_file(&mut self, path: &Path) -> Result<(), AudioError> {
         let target_sr = self.output_sample_rate();
-        let buffer = decode_audio_file(path, target_sr)?;
+        let buffer = decode_slide_hold_loop_file(path, target_sr)?;
         self.swap_slide_hold_loop_buffer(Some(buffer));
         Ok(())
     }

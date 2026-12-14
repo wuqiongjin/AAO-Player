@@ -4,8 +4,8 @@ use aao_chart::{
     CompileOptions, TimeScaleKeyframe, TimeScaleTimeline, compile_chart, parse_chart_json,
 };
 use aao_render::{
-    BandBuilderScratch, BandPoint, FieldMetrics, RenderConfig, StageTier, approach_a,
-    approach_seconds, build_slide_band_vertices, split_band_at_folds,
+    BandBuilderScratch, BandPoint, FieldMetrics, HudLayout, RenderConfig, SafeInsetsPx, StageTier,
+    approach_a, approach_seconds, build_slide_band_vertices, split_band_at_folds,
 };
 
 /// Calibrated official layout (see `docs/research/official-stage-geometry.md` §1):
@@ -353,4 +353,35 @@ fn approaching_slide_bands_in_upper_75_percent_of_window_are_not_culled() {
     let mut verts = Vec::with_capacity(256);
     build_slide_band_vertices(&compiled, &metrics, cfg, 0.2, 0.2, &mut scratch, &mut verts);
     assert!(!verts.is_empty(), "approaching slide 0.8s ahead was erroneously culled!");
+}
+
+#[test]
+fn hud_layout_respects_safe_insets_and_keeps_within_tier_ratio_invariant() {
+    let cfg = RenderConfig::default();
+    let insets = SafeInsetsPx { left: 80.0, top: 32.0, right: 40.0, bottom: 24.0 };
+    let assert_tier = |cases: &[(u32, u32)], expected_tier: StageTier, expected_ratio: f32| {
+        let ratios: Vec<f32> = cases
+            .iter()
+            .map(|&(w, h)| {
+                let m = FieldMetrics::compute(w, h, cfg);
+                assert_eq!(m.tier, expected_tier);
+                let hud = HudLayout::compute(&m, insets);
+                let usable_w = (w as f32 - insets.left - insets.right).max(1.0);
+                let ratio = hud.score_box.w / usable_w;
+                assert!((ratio - expected_ratio).abs() < 1e-3, "unexpected {expected_tier:?} HUD ratio {ratio}");
+                assert!(hud.top_y >= insets.top - 1e-4);
+                assert!(hud.score_box.x >= insets.left - 1e-4);
+                assert!(hud.pause_box.right() <= w as f32 - insets.right + 1e-4);
+                assert!(hud.score_box.right() < hud.life_box.x);
+                assert!(hud.life_box.right() < hud.pause_box.x);
+                assert!(hud.score_band.x >= hud.score_box.x && hud.score_band.right() <= hud.score_box.right());
+                assert!(hud.life_fill_max.x >= hud.life_box.x && hud.life_fill_max.right() <= hud.life_box.right());
+                ratio
+            })
+            .collect();
+        assert!(ratios.windows(2).all(|w| (w[0] - w[1]).abs() < 1e-5));
+    };
+
+    assert_tier(&[(2400, 1080), (2556, 1179), (1920, 1080)], StageTier::Phone, 0.2565);
+    assert_tier(&[(2160, 1440), (2048, 1536), (2388, 1668), (2732, 2048)], StageTier::Tablet, 0.3396);
 }
