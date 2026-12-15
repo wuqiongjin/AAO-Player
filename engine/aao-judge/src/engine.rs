@@ -1552,9 +1552,14 @@ impl JudgeEngine {
                 continue;
             }
             while let Some(nidx) = self.slide_next_note_index(si) {
-                if self.note_states[nidx] != NoteState::Pending {
-                    self.advance_slide_cursor(si);
-                    continue;
+                match self.note_states[nidx] {
+                    NoteState::Skipped | NoteState::Judged { .. } => {
+                        self.advance_slide_cursor(si);
+                        continue;
+                    }
+                    // Armed end-flick is awaiting swipe/expiry (advance_slide_cursor intentionally stops at FlickArmed).
+                    NoteState::FlickArmed { .. } => break,
+                    NoteState::Pending => {}
                 }
                 let note = &chart.notes[nidx];
                 let CompiledNoteKind::SlideNode {

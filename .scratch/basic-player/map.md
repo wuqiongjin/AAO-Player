@@ -37,6 +37,7 @@
 
 ### M1 — 核心判定、校准、练习与本地成绩
 - `open` [05-核心判定引擎与极端谱面边界](./issues/05-核心判定引擎与极端谱面边界.md) (`feature`, blocked by `02, 03, 04`) — `aao-judge`：按 [ADR-0002](../../docs/adr/0002-核心判定规则与预设体系.md) 落地官方 5 档与 3 档判定预设、单指绑定滑条（直/弯条尾判差异 + 节点续接）、邻轨防抢占优化、练习模式/极端谱面边界及 120Hz 渲染/键音闭环。
+- `resolved` [17-滑条尾粉键FlickArmed卡死判定线程](./issues/17-滑条尾粉键FlickArmed卡死判定线程.md) (`bug`, blocked by `02, 03, 04`) — 修复未绑定滑条/直条尾粉键在 `Down` 补接进入 `FlickArmed` 后 `check_held_slide_ticks` 与 `advance_slide_cursor` 状态判断冲突导致的 `aao-gameplay` 线程死循环卡死。
 - `open` [06-延迟校准与打歌偏好设置](./issues/06-延迟校准与打歌偏好设置.md) (`feature`, blocked by `03, 04, 05`) — 听拍自动/手动偏移校准、独立键音开关/音量、流速/音符大小/轨宽/判定线纵移/镜像、基础练习模式（倍速/指定起播/无敌）。
 - `open` [07-原创默认资源包与本地成绩存档](./issues/07-原创默认资源包与本地成绩存档.md) (`feature`, blocked by `04, 05, 13`) — 本地成绩数据库、结算页与 FAST/SLOW 统计；原创默认包降为**发布前 backlog**（`pack.json` 布局已移交票 13），不再阻塞里程碑。
 

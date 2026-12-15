@@ -989,3 +989,94 @@ fn slide_clip_times_track_unhit_early_lift_pre_origin_skip_and_folded_guards() {
     folded_eng.step(&[], a, 0.5, vp, &mut audio);
     assert!(!folded_eng.snapshot().any_hold_active, "folded slide must not trigger pre_start_auto_hold");
 }
+
+#[test]
+fn recatch_slide_end_flick_does_not_hang_and_completes_cleanly() {
+    let vp = viewport_1334();
+    let y = 560.0;
+    let mut audio = Vec::new();
+
+    // Part A: Straight long with End flick; miss Start, recatch End with Down (FlickArmed), then swipe.
+    let straight_raw = r#"[
+        { "type": "BPM", "beat": 0, "bpm": 120 },
+        { "type": "Slide", "connections": [
+            { "beat": 2, "lane": 2 },
+            { "beat": 6, "lane": 2, "flick": true }
+        ] }
+    ]"#;
+    let straight_chart = Arc::new(compile_chart(
+        &parse_chart_json(straight_raw).unwrap(),
+        CompileOptions::default(),
+    ));
+    let mut eng = JudgeEngine::new(JudgeConfig::default());
+    eng.load_chart(Some(straight_chart));
+
+    // Expire Start (t=1.0s) as MISS.
+    let a = anchor_at(1.25, 1.0);
+    eng.step(&[], a, 1.25, vp, &mut audio);
+    assert_eq!(eng.session_result().miss, 1);
+
+    // Down on End(flick) at t=3.0s -> enters FlickArmed without hanging in check_held_slide_ticks.
+    let a = anchor_at(3.0, 1.0);
+    eng.step(
+        &[make_touch(a, 3.0, 1, TouchPhase::Down, lane_x(vp, 2.0), y)],
+        a,
+        3.0,
+        vp,
+        &mut audio,
+    );
+    assert_eq!(eng.finished_slides(), &[false]);
+    assert!(!eng.snapshot().any_hold_active);
+
+    // Swipe right at t=3.01s -> completes End flick as PERFECT and finishes slide.
+    let a = anchor_at(3.01, 1.0);
+    eng.step(
+        &[make_touch(a, 3.01, 1, TouchPhase::Move, lane_x(vp, 2.0) + 80.0, y)],
+        a,
+        3.01,
+        vp,
+        &mut audio,
+    );
+    let res = eng.session_result();
+    assert_eq!(res.perfect, 1);
+    assert_eq!(res.miss, 1);
+    assert_eq!(eng.finished_slides(), &[true]);
+    assert_eq!(eng.snapshot().combo, 1);
+
+    // Part B: Multi-node curved slide with End flick; recatch End with Down (FlickArmed), then timeout -> MISS.
+    let curved_raw = r#"[
+        { "type": "BPM", "beat": 0, "bpm": 120 },
+        { "type": "Slide", "connections": [
+            { "beat": 2, "lane": 1 },
+            { "beat": 4, "lane": 2 },
+            { "beat": 6, "lane": 3, "flick": true }
+        ] }
+    ]"#;
+    let curved_chart = Arc::new(compile_chart(
+        &parse_chart_json(curved_raw).unwrap(),
+        CompileOptions::default(),
+    ));
+    let mut eng2 = JudgeEngine::new(JudgeConfig::default());
+    eng2.load_chart(Some(curved_chart));
+
+    let a = anchor_at(2.3, 1.0);
+    eng2.step(&[], a, 2.3, vp, &mut audio);
+    assert_eq!(eng2.session_result().miss, 2);
+
+    // Down on End(flick) at t=3.05s (within [0, +200ms]) -> FlickArmed, step() must return and keep slide open.
+    let a = anchor_at(3.05, 1.0);
+    eng2.step(
+        &[make_touch(a, 3.05, 2, TouchPhase::Down, lane_x(vp, 3.0), y)],
+        a,
+        3.05,
+        vp,
+        &mut audio,
+    );
+    assert_eq!(eng2.finished_slides(), &[false]);
+
+    // Advance past FlickArmed deadline without swiping -> expires as MISS and finishes slide.
+    let a = anchor_at(3.5, 1.0);
+    eng2.step(&[], a, 3.5, vp, &mut audio);
+    assert_eq!(eng2.session_result().miss, 3);
+    assert_eq!(eng2.finished_slides(), &[true]);
+}
