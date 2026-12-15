@@ -7,6 +7,8 @@ import {
   DEFAULT_RENDER_CONFIG,
   RuleProfileCode,
   type GameplayLifecycleEventPayload,
+  type JudgePresetValue,
+  type JudgeSessionResult,
   type RenderConfig,
   type RuleProfileCodeValue,
   ensureBundledPacks,
@@ -18,6 +20,7 @@ import {
   pauseBgm,
   playBgm,
   seekBgm,
+  setPlaybackRate,
   startAudio,
   startRenderSession,
   stopRenderSession,
@@ -64,10 +67,13 @@ export default function GameplayScreen() {
   const [chartId, setChartId] = useState<TestChartId>(initialChart);
   const [ruleProfile, setRuleProfile] = useState<RuleProfileCodeValue>(RuleProfileCode.Aao);
   const [config, setConfig] = useState<RenderConfig>(DEFAULT_RENDER_CONFIG);
+  const [playbackRate, setPlaybackRateState] = useState<number>(1.0);
+  const [sessionResult, setSessionResult] = useState<JudgeSessionResult | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string>('正在初始化 120Hz wgpu 渲染会话…');
   const [lastEvent, setLastEvent] = useState<string>('booting');
   const bundledRootRef = useRef<string | null>(null);
+  const configStartRef = useRef<number>(DEFAULT_RENDER_CONFIG.startSeconds);
   const mountedRef = useRef(true);
 
   const loadSelectedChart = useCallback(
@@ -96,7 +102,12 @@ export default function GameplayScreen() {
       } else {
         setStatusMessage(`运行中 · ${spec.label}`);
       }
-      seekBgm(0);
+      const startSec = configStartRef.current;
+      if (startSec > 0) {
+        seekBgm(Math.max(0, startSec - 1.5), startSec);
+      } else {
+        seekBgm(0, 0);
+      }
       playBgm();
     },
     [],
@@ -160,6 +171,7 @@ export default function GameplayScreen() {
   const applyConfig = useCallback((patch: Partial<RenderConfig>) => {
     setConfig((prev) => {
       const next = { ...prev, ...patch };
+      configStartRef.current = next.startSeconds;
       updateRenderConfig(next);
       return next;
     });
@@ -168,9 +180,20 @@ export default function GameplayScreen() {
   const handleLifecycleEvent = useCallback(
     (event: { nativeEvent: GameplayLifecycleEventPayload }) => {
       const { type, detail } = event.nativeEvent;
-      setLastEvent(detail ? `${type}: ${detail}` : type);
       if (type === 'finished') {
+        setLastEvent('finished');
+        if (detail) {
+          try {
+            setSessionResult(JSON.parse(detail) as JudgeSessionResult);
+          } catch {
+            setSessionResult(null);
+          }
+        } else {
+          setSessionResult(null);
+        }
         setMenuOpen(true);
+      } else {
+        setLastEvent(detail ? `${type}: ${detail}` : type);
       }
     },
     [],
@@ -186,11 +209,34 @@ export default function GameplayScreen() {
     playBgm();
   }, []);
 
-  const handleRestart = useCallback(() => {
-    setMenuOpen(false);
-    seekBgm(0);
-    playBgm();
+  const seekToStartSeconds = useCallback((startSec: number) => {
+    if (startSec > 0) {
+      seekBgm(Math.max(0, startSec - 1.5), startSec);
+    } else {
+      seekBgm(0, 0);
+    }
   }, []);
+
+  const handleRestart = useCallback(() => {
+    setSessionResult(null);
+    setMenuOpen(false);
+    seekToStartSeconds(config.startSeconds);
+    playBgm();
+  }, [config.startSeconds, seekToStartSeconds]);
+
+  const handleChangeRate = useCallback((nextRate: number) => {
+    setPlaybackRateState(nextRate);
+    setPlaybackRate(nextRate);
+  }, []);
+
+  const handleChangeStartSeconds = useCallback(
+    (startSec: number) => {
+      setSessionResult(null);
+      applyConfig({ startSeconds: startSec });
+      seekToStartSeconds(startSec);
+    },
+    [applyConfig, seekToStartSeconds],
+  );
 
   const handleExit = useCallback(() => {
     pauseBgm();
@@ -201,6 +247,7 @@ export default function GameplayScreen() {
 
   const handleSwitchChart = useCallback(
     async (next: TestChartId) => {
+      setSessionResult(null);
       setChartId(next);
       setMenuOpen(false);
       await loadSelectedChart(next, ruleProfile);
@@ -255,7 +302,7 @@ export default function GameplayScreen() {
           <View style={styles.overlayCard}>
             <View style={styles.overlayHeader}>
               <View>
-                <Text style={styles.overlayTitle}>M0 渲染与触控验收面板</Text>
+                <Text style={styles.overlayTitle}>打歌调试与判定验收面板</Text>
                 <Text style={styles.overlaySub}>
                   {statusMessage} · 事件: {lastEvent}
                 </Text>
@@ -274,6 +321,44 @@ export default function GameplayScreen() {
             </View>
 
             <ScrollView style={styles.controlsScroll} contentContainerStyle={styles.controlsGrid}>
+              {sessionResult ? (
+                <View style={styles.resultCard} testID="gameplay-result-card">
+                  <View style={styles.resultTopRow}>
+                    <Text style={styles.resultBadge}>
+                      {sessionResult.achievement === 'allPerfect'
+                        ? 'ALL PERFECT'
+                        : sessionResult.achievement === 'fullCombo'
+                          ? 'FULL COMBO'
+                          : sessionResult.achievement === 'clear'
+                            ? 'CLEAR'
+                            : 'FAIL'}
+                    </Text>
+                    <Text style={styles.resultScore}>
+                      {String(sessionResult.score).padStart(7, '0')}
+                    </Text>
+                    <Text style={styles.resultMeta}>
+                      档位:{sessionResult.judgePreset}
+                      {sessionResult.isPractice ? ' · 练习模式' : ''}
+                      {' · '}HP:{sessionResult.life}/{sessionResult.maxLife}
+                    </Text>
+                  </View>
+                  <View style={styles.resultStatsRow}>
+                    <Text style={styles.statText}>P {sessionResult.perfect}</Text>
+                    <Text style={styles.statText}>GR {sessionResult.great}</Text>
+                    <Text style={styles.statText}>GD {sessionResult.good}</Text>
+                    <Text style={styles.statText}>B {sessionResult.bad}</Text>
+                    <Text style={styles.statText}>M {sessionResult.miss}</Text>
+                    <Text style={styles.statText}>MAX COMBO {sessionResult.maxCombo}</Text>
+                    <Text style={styles.statText}>
+                      FAST {sessionResult.fastCount} / SLOW {sessionResult.slowCount}
+                    </Text>
+                    <Text style={styles.statText}>
+                      均值 {sessionResult.meanOffsetMs >= 0 ? '+' : ''}
+                      {sessionResult.meanOffsetMs.toFixed(1)}ms
+                    </Text>
+                  </View>
+                </View>
+              ) : null}
               <View style={styles.row}>
                 <Text style={styles.rowLabel}>测试谱面</Text>
                 <Pressable
@@ -323,6 +408,77 @@ export default function GameplayScreen() {
                 >
                   <Text style={styles.chipText}>调试角标: {config.showDebugHud ? '开' : '关'}</Text>
                 </Pressable>
+              </View>
+
+              <View style={styles.row}>
+                <Text style={styles.rowLabel}>判定档位</Text>
+                {(
+                  [
+                    { id: 'comfortable', label: '舒适(默认)' },
+                    { id: 'official', label: '官方' },
+                    { id: 'strict', label: '严格' },
+                  ] as const
+                ).map((opt) => (
+                  <Pressable
+                    key={opt.id}
+                    onPress={() => applyConfig({ judgePreset: opt.id as JudgePresetValue })}
+                    style={[styles.chip, config.judgePreset === opt.id && styles.chipActive]}
+                  >
+                    <Text style={styles.chipText}>{opt.label}</Text>
+                  </Pressable>
+                ))}
+                <Pressable
+                  onPress={() =>
+                    applyConfig({ adjacentLaneAntiSteal: !config.adjacentLaneAntiSteal })
+                  }
+                  style={[styles.chip, config.adjacentLaneAntiSteal && styles.chipActive]}
+                >
+                  <Text style={styles.chipText}>
+                    邻轨防抢占: {config.adjacentLaneAntiSteal ? '开' : '官方原味'}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => applyConfig({ showFastSlow: !config.showFastSlow })}
+                  style={[styles.chip, config.showFastSlow && styles.chipActive]}
+                >
+                  <Text style={styles.chipText}>
+                    FAST/SLOW: {config.showFastSlow ? '开' : '关'}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => applyConfig({ invincible: !config.invincible })}
+                  style={[styles.chip, config.invincible && styles.chipActive]}
+                >
+                  <Text style={styles.chipText}>
+                    锁血(练习): {config.invincible ? '开' : '关'}
+                  </Text>
+                </Pressable>
+              </View>
+
+              <View style={styles.row}>
+                <Text style={styles.rowLabel}>练习倍速 {playbackRate.toFixed(2)}x</Text>
+                {[0.5, 0.75, 1.0, 1.25].map((r) => (
+                  <Pressable
+                    key={r}
+                    onPress={() => handleChangeRate(r)}
+                    style={[styles.chip, Math.abs(playbackRate - r) < 0.01 && styles.chipActive]}
+                  >
+                    <Text style={styles.chipText}>{r}x</Text>
+                  </Pressable>
+                ))}
+                <Text style={styles.rowLabel}>起播</Text>
+                {[0, 30, 60].map((sec) => (
+                  <Pressable
+                    key={sec}
+                    onPress={() => handleChangeStartSeconds(sec)}
+                    style={[
+                      styles.chip,
+                      Math.abs(config.startSeconds - sec) < 0.1 && styles.chipActive,
+                    ]}
+                  >
+                    <Text style={styles.chipText}>{sec}s</Text>
+                  </Pressable>
+                ))}
               </View>
 
               <View style={styles.row}>
@@ -522,5 +678,45 @@ const styles = StyleSheet.create({
     color: '#E2E8F0',
     fontSize: 12,
     fontWeight: '600',
+  },
+  resultCard: {
+    backgroundColor: '#0F172A',
+    borderColor: '#38BDF8',
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 12,
+    gap: 8,
+  },
+  resultTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
+  resultBadge: {
+    color: '#FDE047',
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  resultScore: {
+    color: '#F8FAFC',
+    fontSize: 18,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  resultMeta: {
+    color: '#94A3B8',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  resultStatsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  statText: {
+    color: '#E2E8F0',
+    fontSize: 12,
+    fontWeight: '700',
   },
 });

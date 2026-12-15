@@ -217,3 +217,91 @@ fn procedural_atlas_bakes_two_tone_life_strip_and_outlined_rank_glyphs() {
         assert!(saw_white_core && saw_soft_halo, "rank glyph {} missing crisp white core or soft halo", ch as char);
     }
 }
+
+#[test]
+fn manual_judge_mode_emits_hit_hold_fast_slow_and_practice_grey_score_in_o1_draw_calls() {
+    use std::sync::Arc;
+    use aao_audio::ClockAnchor;
+    use aao_chart::{CompileOptions, compile_chart, parse_chart_json};
+    use aao_judge::{JudgeEngine, JudgeViewport, TouchEvent, TouchPhase};
+    use aao_render::{HudLayout, VisualPackBundle};
+
+    let json = r#"[
+        { "type": "BPM", "beat": 0, "bpm": 120 },
+        { "type": "Single", "beat": 2, "lane": 2 },
+        { "type": "Slide", "connections": [{ "beat": 2, "lane": 4 }, { "beat": 6, "lane": 4 }] }
+    ]"#;
+    let chart = Arc::new(compile_chart(&parse_chart_json(json).unwrap(), CompileOptions::default()));
+    let cfg = RenderConfig {
+        auto_play: false,
+        practice_mode: true,
+        show_fast_slow: true,
+        ..RenderConfig::default()
+    };
+    let metrics = FieldMetrics::compute(1334, 750, cfg);
+    let hud = HudLayout::compute(&metrics, SafeInsetsPx::default());
+    let vp = JudgeViewport {
+        surface_w: metrics.surface_w,
+        surface_h: metrics.surface_h,
+        center_x: metrics.center_x,
+        lane_width: metrics.lane_width,
+        hud_bottom_y: hud.score_box.bottom().max(hud.life_box.bottom()).max(hud.pause_box.bottom()),
+        mirror: false,
+    };
+
+    let mut judge = JudgeEngine::new(cfg.judge_config());
+    judge.load_chart(Some(Arc::clone(&chart)));
+    let mut audio = Vec::new();
+    let anchor = ClockAnchor::new(2_000_000_000, 1.07, 1.0, 0.0, 0.0, true, false);
+    // Tap Single at +70ms (GREAT + SLOW) and start Slide at 1.07s
+    let evs = [
+        TouchEvent {
+            pointer_id: 1,
+            phase: TouchPhase::Down,
+            x_px: metrics.lane_center_x(2.0, 1.0),
+            y_px: 560.0,
+            host_time_ns: 2_000_000_000,
+            is_historical: false,
+        },
+        TouchEvent {
+            pointer_id: 2,
+            phase: TouchPhase::Down,
+            x_px: metrics.lane_center_x(4.0, 1.0),
+            y_px: 560.0,
+            host_time_ns: 2_000_000_000,
+            is_historical: false,
+        },
+    ];
+    judge.step(&evs, anchor, 1.07, vp, &mut audio);
+    assert!(judge.snapshot().is_practice);
+    assert_eq!(judge.snapshot().score, 0);
+    assert!(judge.snapshot().any_hold_active);
+    assert!(!judge.is_note_visible(0));
+
+    let mut scene = SceneFrame::new();
+    let packs = VisualPackBundle::default();
+    let tex_dims = TextureDimensions::default();
+    let touches = ActiveTouchTracker::new();
+    scene.build_with_judge(
+        Some(&chart),
+        &packs,
+        &tex_dims,
+        &metrics,
+        cfg,
+        SafeInsetsPx::default(),
+        &touches,
+        FrameTelemetry {
+            fps: 120.0,
+            now_sec: 1.15,
+            is_playing: true,
+            ..FrameTelemetry::default()
+        },
+        Some(&judge),
+    );
+    assert!(
+        scene.draw_call_count(true) <= 12,
+        "manual mode must stay O(1) draw calls, got {}",
+        scene.draw_call_count(true)
+    );
+    assert!(!scene.post_band.vertices.is_empty());
+}

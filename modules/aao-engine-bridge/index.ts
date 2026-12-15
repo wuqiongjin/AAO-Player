@@ -30,6 +30,37 @@ export const RuleProfileCode = {
 
 export type RuleProfileCodeValue = (typeof RuleProfileCode)[keyof typeof RuleProfileCode];
 
+export type JudgePresetValue = 'comfortable' | 'official' | 'strict';
+export type SlideRuleModeValue = 'officialSingleFinger' | 'multiFingerZone' | 'noTailRelease';
+export type FlickSwipeModeValue = 'freshTouchOnly' | 'allowSlideThrough';
+export type AchievementValue = 'allPerfect' | 'fullCombo' | 'clear' | 'fail';
+
+export interface JudgeSessionResult {
+  judgePreset: JudgePresetValue;
+  ruleProfile: 'aao' | 'bestdoriStandard';
+  isPractice: boolean;
+  playbackRate: number;
+  startSeconds: number;
+  invincible: boolean;
+  adjacentLaneAntiSteal: boolean;
+  slideRuleMode: SlideRuleModeValue;
+  flickSwipeMode: FlickSwipeModeValue;
+  achievement: AchievementValue;
+  totalNotes: number;
+  perfect: number;
+  great: number;
+  good: number;
+  bad: number;
+  miss: number;
+  maxCombo: number;
+  score: number;
+  life: number;
+  maxLife: number;
+  fastCount: number;
+  slowCount: number;
+  meanOffsetMs: number;
+}
+
 export interface RenderConfig {
   noteSpeed: number;
   noteSize: number;
@@ -43,6 +74,14 @@ export interface RenderConfig {
   slideOpacity: number;
   bgBrightness: number;
   simultaneousClickLines: boolean;
+  judgePreset: JudgePresetValue;
+  adjacentLaneAntiSteal: boolean;
+  showFastSlow: boolean;
+  invincible: boolean;
+  practiceMode: boolean;
+  startSeconds: number;
+  slideRuleMode: SlideRuleModeValue;
+  flickSwipeMode: FlickSwipeModeValue;
 }
 
 export const DEFAULT_RENDER_CONFIG: RenderConfig = {
@@ -57,6 +96,14 @@ export const DEFAULT_RENDER_CONFIG: RenderConfig = {
   slideOpacity: 0.8,
   bgBrightness: 1.0,
   simultaneousClickLines: true,
+  judgePreset: 'comfortable',
+  adjacentLaneAntiSteal: true,
+  showFastSlow: true,
+  invincible: false,
+  practiceMode: false,
+  startSeconds: 0,
+  slideRuleMode: 'officialSingleFinger',
+  flickSwipeMode: 'freshTouchOnly',
 };
 
 export interface AudioStatus {

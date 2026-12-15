@@ -6,18 +6,21 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use aao_audio::{ClockAnchor, host_time_ns};
+use aao_audio::{ClockAnchor, KeySoundId, host_time_ns};
 use aao_chart::{CompiledPlayChart, KeySoundSpec};
-use aao_judge::{ActiveTouchTracker, TouchConsumer, TouchEvent, TouchProducer, create_touch_channel};
+use aao_judge::{
+    ActiveTouchTracker, JudgeAudioEvent, JudgeEngine, JudgeViewport, TouchConsumer, TouchEvent,
+    TouchProducer, create_touch_channel,
+};
 use wgpu::{
     CurrentSurfaceTexture, Surface, SurfaceTargetUnsafe, SurfaceTexture, TextureFormat,
     TextureViewDescriptor,
 };
 
 use crate::assets::VisualPackBundle;
-use crate::band::{BandBuilderScratch, BandVertex, build_slide_band_vertices};
+use crate::band::{BandBuilderScratch, BandVertex, build_slide_band_vertices, build_slide_band_vertices_filtered};
 use crate::config::{RenderConfig, SafeInsetsPx};
-use crate::geometry::FieldMetrics;
+use crate::geometry::{FieldMetrics, HudLayout};
 use crate::gpu::{GpuContext, global_gpu_lock};
 use crate::scene::{FrameTelemetry, SceneFrame};
 
@@ -25,7 +28,7 @@ use crate::scene::{FrameTelemetry, SceneFrame};
 pub enum LifecycleEvent {
     Ready,
     Paused,
-    Finished,
+    Finished(String),
     Failed(String),
     Error(String),
 }
@@ -33,6 +36,7 @@ pub enum LifecycleEvent {
 pub trait AudioSessionBridge: Send + Sync + 'static {
     fn clock_anchor(&self) -> ClockAnchor;
     fn trigger_key_sound(&self, spec: KeySoundSpec, gain: f32);
+    fn trigger_key_sound_id(&self, id: KeySoundId, gain: f32);
     fn set_slide_hold_loop(&self, active: bool);
 }
 
@@ -283,6 +287,8 @@ fn gameplay_thread_main(
 
     let mut touch_batch: Vec<TouchEvent> = Vec::with_capacity(512);
     let mut touches = ActiveTouchTracker::new();
+    let mut judge = JudgeEngine::new(config.judge_config());
+    let mut judge_audio_buf: Vec<JudgeAudioEvent> = Vec::with_capacity(64);
     let mut band_scratch = BandBuilderScratch::with_capacity();
     let mut band_verts: Vec<BandVertex> = Vec::with_capacity(4096);
     let mut scene = SceneFrame::new();
@@ -337,6 +343,7 @@ fn gameplay_thread_main(
                 SessionCommand::DetachSurface { reply } => {
                     attached = None;
                     touches.clear();
+                    judge.on_pause();
                     if hold_loop_active {
                         audio.set_slide_hold_loop(false);
                         hold_loop_active = false;
@@ -358,6 +365,7 @@ fn gameplay_thread_main(
                 }
                 SessionCommand::SetChart { chart: new_chart, reply } => {
                     chart = new_chart;
+                    judge.load_chart(chart.clone());
                     auto_ks_cursor = 0;
                     prev_now_sec = -1.0;
                     finished_emitted = false;
@@ -367,11 +375,19 @@ fn gameplay_thread_main(
                     }
                     let _ = reply.send(());
                 }
-                SessionCommand::SetConfig(new_cfg) => config = new_cfg,
+                SessionCommand::SetConfig(new_cfg) => {
+                    let was_auto = config.auto_play;
+                    config = new_cfg.sanitized();
+                    judge.set_config(config.judge_config());
+                    if was_auto && !config.auto_play && prev_now_sec > config.start_seconds + 0.05 {
+                        judge.reset_for_start(prev_now_sec);
+                    }
+                }
                 SessionCommand::SetSafeInsets(new_insets) => safe_insets = new_insets,
                 SessionCommand::Shutdown { reply } => {
                     attached = None;
                     chart = None;
+                    judge.load_chart(None);
                     touches.clear();
                     if hold_loop_active {
                         audio.set_slide_hold_loop(false);
@@ -395,35 +411,84 @@ fn gameplay_thread_main(
         let anchor = audio.clock_anchor();
         let now_sec = anchor.song_time_at_host_ns(host_time_ns()).max(0.0);
         if was_playing && !anchor.is_playing && !finished_emitted {
+            judge.on_pause();
             on_event(LifecycleEvent::Paused);
         }
         was_playing = anchor.is_playing;
 
+        let (surf_w, surf_h) = attached.as_ref().map_or((1334, 750), |s| (s.width, s.height));
+        let metrics = FieldMetrics::compute(surf_w, surf_h, config);
+        let hud_layout = HudLayout::compute(&metrics, safe_insets);
+        let judge_viewport = JudgeViewport {
+            surface_w: metrics.surface_w,
+            surface_h: metrics.surface_h,
+            center_x: metrics.center_x,
+            lane_width: metrics.lane_width,
+            hud_bottom_y: hud_layout
+                .score_box
+                .bottom()
+                .max(hud_layout.life_box.bottom())
+                .max(hud_layout.pause_box.bottom()),
+            mirror: metrics.mirror,
+        };
+
         if let Some(ref c) = chart {
-            if prev_now_sec < 0.0 || now_sec < prev_now_sec - 0.02 || now_sec - prev_now_sec > 0.35 {
+            let jumped_back = prev_now_sec >= 0.0 && now_sec < prev_now_sec - 0.02;
+            let jumped_fwd = prev_now_sec >= 0.0 && now_sec - prev_now_sec > 0.35;
+            if prev_now_sec < 0.0 || jumped_back || jumped_fwd {
                 auto_ks_cursor = c.auto_key_sound_events.partition_point(|e| e.real_seconds <= now_sec);
                 finished_emitted = false;
-            }
-            if config.auto_play && config.auto_key_sounds && anchor.is_playing {
-                while auto_ks_cursor < c.auto_key_sound_events.len()
-                    && c.auto_key_sound_events[auto_ks_cursor].real_seconds <= now_sec
-                {
-                    let ev = c.auto_key_sound_events[auto_ks_cursor];
-                    audio.trigger_key_sound(ev.spec, ev.gain as f32);
-                    auto_ks_cursor += 1;
+                if jumped_back {
+                    judge.reset_for_start(config.start_seconds);
+                } else if jumped_fwd {
+                    let target = if now_sec > config.start_seconds + 0.05 {
+                        now_sec
+                    } else {
+                        config.start_seconds
+                    };
+                    judge.reset_for_start(target);
                 }
             }
-            let any_hold = config.auto_play
-                && config.auto_key_sounds
-                && anchor.is_playing
-                && c.bands.iter().any(|b| now_sec >= b.t0.min(b.t1) && now_sec <= b.t0.max(b.t1));
-            if any_hold != hold_loop_active {
-                audio.set_slide_hold_loop(any_hold);
-                hold_loop_active = any_hold;
+
+            if config.auto_play {
+                if config.auto_key_sounds && anchor.is_playing {
+                    while auto_ks_cursor < c.auto_key_sound_events.len()
+                        && c.auto_key_sound_events[auto_ks_cursor].real_seconds <= now_sec
+                    {
+                        let ev = c.auto_key_sound_events[auto_ks_cursor];
+                        audio.trigger_key_sound(ev.spec, ev.gain as f32);
+                        auto_ks_cursor += 1;
+                    }
+                }
+                let any_hold = config.auto_key_sounds
+                    && anchor.is_playing
+                    && c.bands.iter().any(|b| now_sec >= b.t0.min(b.t1) && now_sec <= b.t0.max(b.t1));
+                if any_hold != hold_loop_active {
+                    audio.set_slide_hold_loop(any_hold);
+                    hold_loop_active = any_hold;
+                }
+            } else {
+                judge.step(&touch_batch, anchor, now_sec, judge_viewport, &mut judge_audio_buf);
+                if anchor.is_playing {
+                    for ev in &judge_audio_buf {
+                        audio.trigger_key_sound_id(ev.id, ev.gain);
+                    }
+                }
+                let any_hold = anchor.is_playing && judge.snapshot().any_hold_active;
+                if any_hold != hold_loop_active {
+                    audio.set_slide_hold_loop(any_hold);
+                    hold_loop_active = any_hold;
+                }
             }
+
             if !finished_emitted && c.end_seconds > 0.0 && now_sec >= c.end_seconds + 1.2 {
                 finished_emitted = true;
-                on_event(LifecycleEvent::Finished);
+                let detail = if config.auto_play {
+                    String::new()
+                } else {
+                    serde_json::to_string(&judge.session_result()).unwrap_or_default()
+                };
+                on_event(LifecycleEvent::Finished(detail));
             }
         }
         prev_now_sec = now_sec;
@@ -434,10 +499,22 @@ fn gameplay_thread_main(
             last_frame_instant = now_inst;
             fps_smoothed = fps_smoothed * 0.90 + (1.0 / dt) * 0.10;
 
-            let metrics = FieldMetrics::compute(surf.width, surf.height, config);
             if let Some(ref c) = chart {
                 let now_v = c.time_scale_timeline.visual_distance_at(now_sec);
-                build_slide_band_vertices(c, &metrics, config, now_sec, now_v, &mut band_scratch, &mut band_verts);
+                if config.auto_play {
+                    build_slide_band_vertices(c, &metrics, config, now_sec, now_v, &mut band_scratch, &mut band_verts);
+                } else {
+                    build_slide_band_vertices_filtered(
+                        c,
+                        &metrics,
+                        config,
+                        now_sec,
+                        now_v,
+                        Some(judge.finished_slides()),
+                        &mut band_scratch,
+                        &mut band_verts,
+                    );
+                }
             } else {
                 band_verts.clear();
             }
@@ -449,7 +526,7 @@ fn gameplay_thread_main(
                     ctx.apply_visual_packs(&packs);
                     packs_dirty = false;
                 }
-                scene.build(
+                scene.build_with_judge(
                     chart.as_deref(),
                     &packs,
                     &ctx.tex_dims,
@@ -466,6 +543,7 @@ fn gameplay_thread_main(
                         cpu_ms,
                         wait_ms,
                     },
+                    if config.auto_play { None } else { Some(&judge) },
                 );
 
                 let acq_start = Instant::now();

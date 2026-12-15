@@ -5,7 +5,7 @@ use std::ffi::{CStr, CString};
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use aao_audio::{ClockAnchor, ClockAnchorSlot};
+use aao_audio::{ClockAnchor, ClockAnchorSlot, KeySoundId};
 use aao_chart::{CompileOptions, KeySoundSpec, RuleProfile, compile_chart, parse_chart_json};
 use aao_judge::{TouchEvent, TouchPhase, TouchProducer};
 use aao_render::{
@@ -45,6 +45,10 @@ impl AudioSessionBridge for GlobalAudioBridge {
 
     fn trigger_key_sound(&self, spec: KeySoundSpec, gain: f32) {
         audio_ffi::audio_trigger_key_sound_spec(spec, gain);
+    }
+
+    fn trigger_key_sound_id(&self, id: KeySoundId, gain: f32) {
+        audio_ffi::audio_trigger_key_sound_id(id, gain);
     }
 
     fn set_slide_hold_loop(&self, active: bool) {
@@ -108,7 +112,7 @@ pub fn lifecycle_code_and_detail(ev: &LifecycleEvent) -> (u8, &str) {
     match ev {
         LifecycleEvent::Ready => (0, ""),
         LifecycleEvent::Paused => (1, ""),
-        LifecycleEvent::Finished => (2, ""),
+        LifecycleEvent::Finished(detail) => (2, detail.as_str()),
         LifecycleEvent::Failed(msg) => (3, msg.as_str()),
         LifecycleEvent::Error(msg) => (4, msg.as_str()),
     }

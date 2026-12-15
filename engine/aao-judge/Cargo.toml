@@ -6,4 +6,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+aao-audio = { path = "../aao-audio" }
+aao-chart = { path = "../aao-chart" }
 rtrb = "0.4"
+serde = { version = "1", features = ["derive"] }

@@ -37,7 +37,10 @@ dependencies = [
 name = "aao-judge"
 version = "0.1.0"
 dependencies = [
+ "aao-audio",
+ "aao-chart",
  "rtrb",
+ "serde",
 ]
 
 [[package]]

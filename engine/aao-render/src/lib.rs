@@ -17,7 +17,8 @@ pub use assets::{
     PackRect, VisualPackBundle,
 };
 pub use band::{
-    BandBuilderScratch, BandPoint, BandVertex, build_slide_band_vertices, split_band_at_folds,
+    BandBuilderScratch, BandPoint, BandVertex, build_slide_band_vertices,
+    build_slide_band_vertices_filtered, split_band_at_folds,
 };
 pub use config::{
     JUDGEMENT_LINE_Y_MAX, JUDGEMENT_LINE_Y_MIN, LANE_WIDTH_SCALE_MAX, LANE_WIDTH_SCALE_MIN,

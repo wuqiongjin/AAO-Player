@@ -116,6 +116,10 @@ pub struct CompiledSlide {
     pub slide_index: u32,
     /// SP band material flag: `true` if ANY raw connection (before trimming leading/trailing hidden) was `hidden`.
     pub sp: bool,
+    /// True iff this slide has exactly 2 projected visible nodes (`Start` + `End`) AND every
+    /// projected connection (including interior `hidden` points) lies on the exact same lane.
+    /// Used by `aao-judge` to distinguish straight long tails (`LongEnd`) from curved/multi-node slides (`SlideEnd`).
+    pub is_straight_long: bool,
     pub bands_start: u32,
     pub bands_len: u32,
 }
@@ -648,9 +652,17 @@ fn compile_slide(raw_connections: &[ParsedSlideConnection], ctx: &mut SlideCompi
     }
     let bands_len = ctx.bands.len() as u32 - bands_start;
 
+    let visible_count = projected.iter().filter(|c| !c.hidden).count();
+    let base_lane = projected[0].lane;
+    let all_same_lane = projected
+        .iter()
+        .all(|c| (c.lane - base_lane).abs() <= 1e-6);
+    let is_straight_long = visible_count == 2 && all_same_lane;
+
     ctx.slides.push(CompiledSlide {
         slide_index,
         sp,
+        is_straight_long,
         bands_start,
         bands_len,
     });

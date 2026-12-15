@@ -91,6 +91,20 @@ pub fn build_slide_band_vertices(
     scratch: &mut BandBuilderScratch,
     out: &mut Vec<BandVertex>,
 ) {
+    build_slide_band_vertices_filtered(chart, metrics, config, now_sec, now_visual, None, scratch, out);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_slide_band_vertices_filtered(
+    chart: &CompiledPlayChart,
+    metrics: &FieldMetrics,
+    config: RenderConfig,
+    now_sec: f64,
+    now_visual: f64,
+    hidden_slides: Option<&[bool]>,
+    scratch: &mut BandBuilderScratch,
+    out: &mut Vec<BandVertex>,
+) {
     out.clear();
     let duration = approach_seconds(config.note_speed);
     let surface_h = metrics.surface_h.max(1.0) as i32;
@@ -99,7 +113,10 @@ pub fn build_slide_band_vertices(
     let min_v = now_visual - duration * 0.25;
     let max_v = now_visual + duration;
 
-    for slide in &chart.slides {
+    for (si, slide) in chart.slides.iter().enumerate() {
+        if hidden_slides.and_then(|m| m.get(si).copied()).unwrap_or(false) {
+            continue;
+        }
         let start_idx = slide.bands_start as usize;
         let end_idx = start_idx.saturating_add(slide.bands_len as usize);
         let Some(bands) = chart.bands.get(start_idx..end_idx) else {

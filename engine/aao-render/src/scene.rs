@@ -3,7 +3,7 @@
 use std::fmt::Write;
 
 use aao_chart::{CompiledNoteKind, CompiledPlayChart, Direction, SlideNodeRole};
-use aao_judge::ActiveTouchTracker;
+use aao_judge::{ActiveTouchTracker, JudgeEngine, JudgeGrade, TimingBias};
 use bytemuck::{Pod, Zeroable};
 
 use crate::assets::{JudgeKind, PackRect, VisualPackBundle};
@@ -411,6 +411,7 @@ pub struct SceneFrame {
     pub post_band: SpriteBatchList,
     visible_notes: Vec<(usize, f64)>,
     active_effects: Vec<ActiveHitEffect>,
+    active_holds: Vec<(f64, bool)>,
     text_buf: String,
 }
 
@@ -427,6 +428,7 @@ impl SceneFrame {
             post_band: SpriteBatchList::with_capacity(),
             visible_notes: Vec::with_capacity(256),
             active_effects: Vec::with_capacity(48),
+            active_holds: Vec::with_capacity(16),
             text_buf: String::with_capacity(96),
         }
     }
@@ -447,10 +449,38 @@ impl SceneFrame {
         touches: &ActiveTouchTracker,
         telemetry: FrameTelemetry,
     ) {
+        self.build_with_judge(
+            chart,
+            packs,
+            tex_dims,
+            metrics,
+            config,
+            safe_insets,
+            touches,
+            telemetry,
+            None,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_with_judge(
+        &mut self,
+        chart: Option<&CompiledPlayChart>,
+        packs: &VisualPackBundle,
+        tex_dims: &TextureDimensions,
+        metrics: &FieldMetrics,
+        config: RenderConfig,
+        safe_insets: SafeInsetsPx,
+        touches: &ActiveTouchTracker,
+        telemetry: FrameTelemetry,
+        judge: Option<&JudgeEngine>,
+    ) {
         self.pre_band.clear();
         self.post_band.clear();
         self.visible_notes.clear();
         self.active_effects.clear();
+        self.active_holds.clear();
+        let active_judge = if config.auto_play { None } else { judge };
 
         let now_sec = telemetry.now_sec;
         let duration = approach_seconds(config.note_speed);
@@ -517,6 +547,20 @@ impl SceneFrame {
                     }
                 }
             }
+        } else if let Some(j) = active_judge {
+            for ev in j.snapshot().hit_effects() {
+                let age = now_sec - ev.hit_time;
+                if (0.0..=SIM_LANE_FLASH_DURATION).contains(&age) {
+                    let eff_lane = metrics.effective_lane(ev.lane).round() as i32;
+                    if (0..7).contains(&eff_lane) {
+                        let a = SIM_LANE_FLASH_ALPHA * (1.0 - (age / SIM_LANE_FLASH_DURATION) as f32);
+                        let slot = &mut lane_flash_alpha[eff_lane as usize];
+                        if a > *slot {
+                            *slot = a;
+                        }
+                    }
+                }
+            }
         }
 
         let mut touch_lane_active = [false; 7];
@@ -580,11 +624,19 @@ impl SceneFrame {
 
         if let Some(chart) = chart {
             if config.simultaneous_click_lines {
-                self.emit_simultaneous_lines(chart, tex_dims, metrics, now_sec, now_visual, duration);
+                self.emit_simultaneous_lines(
+                    chart,
+                    tex_dims,
+                    metrics,
+                    now_sec,
+                    now_visual,
+                    duration,
+                    if active_judge.is_some() { config.start_seconds } else { 0.0 },
+                );
             }
-            self.emit_notes(chart, packs, tex_dims, metrics, config, now_sec, now_visual, duration);
-            if config.auto_play {
-                self.emit_auto_effects_and_holds(chart, packs, tex_dims, metrics, config, now_sec);
+            self.emit_notes(chart, packs, tex_dims, metrics, config, now_sec, now_visual, duration, active_judge);
+            if config.auto_play || active_judge.is_some() {
+                self.emit_effects_and_holds(chart, packs, tex_dims, metrics, config, now_sec, active_judge);
             }
         }
 
@@ -609,9 +661,10 @@ impl SceneFrame {
             );
         }
 
-        self.emit_hud(chart, packs, tex_dims, metrics, config, safe_insets, touches, telemetry);
+        self.emit_hud(chart, packs, tex_dims, metrics, config, safe_insets, touches, telemetry, active_judge);
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn emit_simultaneous_lines(
         &mut self,
         chart: &CompiledPlayChart,
@@ -620,6 +673,7 @@ impl SceneFrame {
         now_sec: f64,
         now_visual: f64,
         duration: f64,
+        start_seconds: f64,
     ) {
         let slot = if tex_dims.loaded[TextureSlot::Simultaneous as usize] {
             TextureSlot::Simultaneous
@@ -635,6 +689,7 @@ impl SceneFrame {
 
         for line in &chart.simultaneous_lines {
             if line.real_seconds < now_sec
+                || line.real_seconds < start_seconds - 1e-6
                 || !is_visual_in_window(line.visual_distance, now_visual, duration, 0.0)
             {
                 continue;
@@ -678,10 +733,22 @@ impl SceneFrame {
         now_sec: f64,
         now_visual: f64,
         duration: f64,
+        judge: Option<&JudgeEngine>,
     ) {
-        let past_grace = if config.auto_play { 0.0 } else { 0.14 };
+        let past_grace = if config.auto_play {
+            0.0
+        } else if let Some(j) = judge {
+            (j.config().preset.windows().slide_late_ms * 0.001).max(0.15)
+        } else {
+            0.14
+        };
         for (idx, note) in chart.notes.iter().enumerate() {
             if config.auto_play && note.real_seconds < now_sec {
+                continue;
+            }
+            if let Some(j) = judge
+                && !j.is_note_visible(idx)
+            {
                 continue;
             }
             if !is_visual_in_window(note.visual_distance, now_visual, duration, past_grace) {
@@ -863,7 +930,8 @@ impl SceneFrame {
 
     /// Emits AAO-Editor-aligned hit effects (`SIM_SPRITE_EFFECT`, 0.6s) and hold effects
     /// (flat hold cap + `connectionRing` + dual counter-rotating `rotatingRing`s) in 3 O(1) batches.
-    fn emit_auto_effects_and_holds(
+    #[allow(clippy::too_many_arguments)]
+    fn emit_effects_and_holds(
         &mut self,
         chart: &CompiledPlayChart,
         packs: &VisualPackBundle,
@@ -871,6 +939,7 @@ impl SceneFrame {
         metrics: &FieldMetrics,
         config: RenderConfig,
         now_sec: f64,
+        judge: Option<&JudgeEngine>,
     ) {
         let su = metrics.lane_width * metrics.note_size;
         let has_particles = tex_dims.loaded[TextureSlot::Particles as usize];
@@ -887,47 +956,50 @@ impl SceneFrame {
             .copied()
             .flatten()
             .or_else(|| packs.note_skin.sprites.long.iter().flatten().copied().next());
-        for band in &chart.bands {
-            if band.t0 == band.t1 {
-                continue;
+        if let Some(j) = judge {
+            for hold in j.snapshot().active_holds() {
+                self.active_holds.push((hold.lane, hold.hold_among));
             }
-            let t_lo = band.t0.min(band.t1);
-            let t_hi = band.t0.max(band.t1);
-            if now_sec > t_lo && now_sec <= t_hi {
-                let lane = band.lane_at_time(now_sec);
-                let sprite = if band.hold_among {
-                    packs.note_skin.sprites.slide_among.or(flat_long)
-                } else {
-                    flat_long
-                };
-                let rect = metrics.note_rect(
-                    lane,
-                    1.0,
-                    sprite.map_or(308.0, |r| r.w),
-                    sprite.map_or(120.0, |r| r.h),
-                );
-                self.emit_note_sprite(
-                    note_loaded,
-                    TextureSlot::NoteAtlas,
-                    note_aw,
-                    note_ah,
-                    sprite,
-                    rect,
-                    [0.30, 0.94, 0.56, 1.0],
-                );
+        } else {
+            for band in &chart.bands {
+                if band.t0 == band.t1 {
+                    continue;
+                }
+                let t_lo = band.t0.min(band.t1);
+                let t_hi = band.t0.max(band.t1);
+                if now_sec > t_lo && now_sec <= t_hi {
+                    self.active_holds.push((band.lane_at_time(now_sec), band.hold_among));
+                }
             }
         }
 
-        // Gather active hit effects inside the 0.6s window.
-        let mut idx = chart.notes.partition_point(|n| n.real_seconds <= now_sec);
-        while idx > 0 && self.active_effects.len() < 48 {
-            idx -= 1;
-            let note = &chart.notes[idx];
-            let age = now_sec - note.real_seconds;
-            if age > SIM_SPRITE_EFFECT_DURATION {
-                break;
-            }
-            let (recipe, tint) = match note.kind {
+        let holds_len = self.active_holds.len();
+        for hi in 0..holds_len {
+            let (lane, hold_among) = self.active_holds[hi];
+            let sprite = if hold_among {
+                packs.note_skin.sprites.slide_among.or(flat_long)
+            } else {
+                flat_long
+            };
+            let rect = metrics.note_rect(
+                lane,
+                1.0,
+                sprite.map_or(308.0, |r| r.w),
+                sprite.map_or(120.0, |r| r.h),
+            );
+            self.emit_note_sprite(
+                note_loaded,
+                TextureSlot::NoteAtlas,
+                note_aw,
+                note_ah,
+                sprite,
+                rect,
+                [0.30, 0.94, 0.56, 1.0],
+            );
+        }
+
+        let classify_effect = |kind: CompiledNoteKind| -> (EffectRecipe, [f32; 3]) {
+            match kind {
                 CompiledNoteKind::Single { flick: true, .. }
                 | CompiledNoteKind::SlideNode { flick: true, .. } => {
                     (EffectRecipe::Flick, [1.0, 156.0 / 255.0, 184.0 / 255.0])
@@ -948,14 +1020,45 @@ impl SceneFrame {
                     }
                 }
                 _ => (EffectRecipe::Tap, [124.0 / 255.0, 225.0 / 255.0, 225.0 / 255.0]),
-            };
-            self.active_effects.push(ActiveHitEffect {
-                cx: metrics.lane_center_x(note.lane, 1.0),
-                cy: metrics.lane_height,
-                age: age as f32,
-                tint,
-                recipe,
-            });
+            }
+        };
+
+        if let Some(j) = judge {
+            for ev in j.snapshot().hit_effects() {
+                if self.active_effects.len() >= 48 {
+                    break;
+                }
+                let age = now_sec - ev.hit_time;
+                if !(0.0..=SIM_SPRITE_EFFECT_DURATION).contains(&age) {
+                    continue;
+                }
+                let (recipe, tint) = classify_effect(ev.kind);
+                self.active_effects.push(ActiveHitEffect {
+                    cx: metrics.lane_center_x(ev.lane, 1.0),
+                    cy: metrics.lane_height,
+                    age: age as f32,
+                    tint,
+                    recipe,
+                });
+            }
+        } else {
+            let mut idx = chart.notes.partition_point(|n| n.real_seconds <= now_sec);
+            while idx > 0 && self.active_effects.len() < 48 {
+                idx -= 1;
+                let note = &chart.notes[idx];
+                let age = now_sec - note.real_seconds;
+                if age > SIM_SPRITE_EFFECT_DURATION {
+                    break;
+                }
+                let (recipe, tint) = classify_effect(note.kind);
+                self.active_effects.push(ActiveHitEffect {
+                    cx: metrics.lane_center_x(note.lane, 1.0),
+                    cy: metrics.lane_height,
+                    age: age as f32,
+                    tint,
+                    recipe,
+                });
+            }
         }
 
         let push_centered_radial =
@@ -1108,14 +1211,10 @@ impl SceneFrame {
 
         // Hold rings (`connectionRing` + counter-rotating `rotatingRing` pair: 1.0x and 0.75x).
         let spin_rad = ((now_sec * std::f64::consts::TAU) % std::f64::consts::TAU) as f32;
-        for band in &chart.bands {
-            if band.t0 == band.t1 {
-                continue;
-            }
-            let t_lo = band.t0.min(band.t1);
-            let t_hi = band.t0.max(band.t1);
-            if now_sec > t_lo && now_sec <= t_hi {
-                let cx = metrics.lane_center_x(band.lane_at_time(now_sec), 1.0);
+        for hi in 0..holds_len {
+            let (lane, _) = self.active_holds[hi];
+            {
+                let cx = metrics.lane_center_x(lane, 1.0);
                 let cy = metrics.lane_height;
                 if has_particles {
                     self.post_band.push_quad(
@@ -1178,42 +1277,93 @@ impl SceneFrame {
         safe_insets: SafeInsetsPx,
         touches: &ActiveTouchTracker,
         telemetry: FrameTelemetry,
+        judge: Option<&JudgeEngine>,
     ) {
         let now_sec = telemetry.now_sec;
         let insets = safe_insets.sanitized();
         let hud = HudLayout::compute(metrics, insets);
         let s = hud.scale;
 
-        let (hits, total_notes, last_hit_age, last_hit_stacked) = match chart {
-            Some(c) if config.auto_play => {
-                let count = c.notes.partition_point(|n| n.real_seconds <= now_sec);
-                let age = if count > 0 {
-                    Some((now_sec - c.notes[count - 1].real_seconds).max(0.0))
-                } else {
-                    None
-                };
-                let stacked = count >= 2
-                    && (c.notes[count - 1].real_seconds - c.notes[count - 2].real_seconds) <= 1.0;
-                (count, c.playable_note_count.max(1), age, stacked)
-            }
-            Some(c) => (0, c.playable_note_count.max(1), None, false),
-            None => (0, 1, None, false),
-        };
-        let score = if hits >= total_notes && total_notes > 0 {
-            1_000_000u32
+        let (
+            hits,
+            score,
+            life,
+            max_life,
+            is_practice,
+            last_judge_kind,
+            last_hit_age,
+            last_hit_stacked,
+            fast_slow_bias,
+        ) = if let Some(j) = judge {
+            let snap = j.snapshot();
+            let last = snap.last_judge;
+            let jkind = last.map(|lj| match lj.grade {
+                JudgeGrade::Perfect => JudgeKind::Perfect,
+                JudgeGrade::Great => JudgeKind::Great,
+                JudgeGrade::Good => JudgeKind::Good,
+                JudgeGrade::Bad => JudgeKind::Bad,
+                JudgeGrade::Miss => JudgeKind::Miss,
+            });
+            let age = last.map(|lj| (now_sec - lj.hit_time).max(0.0));
+            let stacked = last.is_some_and(|lj| lj.stacked);
+            let bias = last.and_then(|lj| if snap.show_fast_slow { lj.timing_bias } else { None });
+            (
+                snap.combo as usize,
+                snap.score,
+                snap.life,
+                snap.max_life.max(1),
+                snap.is_practice,
+                jkind,
+                age,
+                stacked,
+                bias,
+            )
         } else {
-            ((1_000_000u64 * (hits as u64)) / (total_notes as u64)) as u32
+            let (count, total_notes, age, stacked) = match chart {
+                Some(c) if config.auto_play => {
+                    let count = c.notes.partition_point(|n| n.real_seconds <= now_sec);
+                    let age = if count > 0 {
+                        Some((now_sec - c.notes[count - 1].real_seconds).max(0.0))
+                    } else {
+                        None
+                    };
+                    let stacked = count >= 2
+                        && (c.notes[count - 1].real_seconds - c.notes[count - 2].real_seconds) <= 1.0;
+                    (count, c.playable_note_count.max(1), age, stacked)
+                }
+                Some(c) => (0, c.playable_note_count.max(1), None, false),
+                None => (0, 1, None, false),
+            };
+            let sc = if count >= total_notes && total_notes > 0 {
+                1_000_000u32
+            } else {
+                ((1_000_000u64 * (count as u64)) / (total_notes as u64)) as u32
+            };
+            let jkind = age.map(|_| if config.auto_play { JudgeKind::Auto } else { JudgeKind::Perfect });
+            (
+                count,
+                sc,
+                config.life.min(config.max_life.max(1)),
+                config.max_life.max(1),
+                false,
+                jkind,
+                age,
+                stacked,
+                None,
+            )
         };
         let score_frac = (score as f32) / 1_000_000.0;
 
-        // 1. Score bar frame (4-slice).
+        // 1. Score bar frame (4-slice; greyed out in practice mode per ADR-0002 §5).
+        let score_frame_tint = if is_practice { [0.55, 0.55, 0.58, 0.85] } else { [1.0; 4] };
         if tex_dims.loaded[TextureSlot::ScoreBar as usize] {
-            self.emit_four_slice(
+            self.emit_four_slice_tinted(
                 TextureSlot::ScoreBar,
                 hud.score_box,
                 593.0,
                 132.0,
                 &[(0.0, 60.0, false), (60.0, 190.0, true), (250.0, 310.0, true), (560.0, 33.0, false)],
+                score_frame_tint,
             );
         } else {
             self.post_band.push_quad(
@@ -1221,7 +1371,7 @@ impl SceneFrame {
                 BlendKind::Alpha,
                 hud.score_box,
                 WHITE_UV,
-                [0.10, 0.14, 0.22, 0.85],
+                if is_practice { [0.22, 0.22, 0.25, 0.78] } else { [0.10, 0.14, 0.22, 0.85] },
                 0,
             );
         }
@@ -1299,7 +1449,7 @@ impl SceneFrame {
                         BlendKind::Alpha,
                         ScreenRect::new(x_start + (ci as f32) * step, letter_y, glyph_w, glyph_h),
                         uv,
-                        [1.0, 1.0, 1.0, 0.90],
+                        if is_practice { [0.65, 0.65, 0.68, 0.50] } else { [1.0, 1.0, 1.0, 0.90] },
                         0,
                     );
                 }
@@ -1309,7 +1459,7 @@ impl SceneFrame {
                 BlendKind::Alpha,
                 ScreenRect::new(tx - tick_w * 0.5, tick_y, tick_w, tick_h),
                 RANK_TICK_UV,
-                [1.0, 1.0, 1.0, 0.88],
+                if is_practice { [0.65, 0.65, 0.68, 0.45] } else { [1.0, 1.0, 1.0, 0.88] },
                 0,
             );
         }
@@ -1326,7 +1476,7 @@ impl SceneFrame {
             if b != b'0' || i == 6 {
                 seen_nonzero = true;
             }
-            let col = if seen_nonzero { [0.91, 0.25, 0.50, 1.0] } else { [0.78, 0.78, 0.80, 0.9] };
+            let col = if is_practice { [0.58, 0.58, 0.62, 0.82] } else if seen_nonzero { [0.91, 0.25, 0.50, 1.0] } else { [0.78, 0.78, 0.80, 0.9] };
             self.post_band.push_quad(
                 TextureSlot::Procedural,
                 BlendKind::Alpha,
@@ -1370,8 +1520,7 @@ impl SceneFrame {
                 0,
             );
         }
-        let max_life = config.max_life.max(1);
-        let life = config.life.min(max_life);
+        let life = life.min(max_life);
         let life_frac = (life as f32) / (max_life as f32);
         let life_rect = hud.life_fill_max;
         let life_clip_right = life_rect.x + life_rect.w * life_frac;
@@ -1404,25 +1553,26 @@ impl SceneFrame {
             self.post_band.push_quad(TextureSlot::Pause, BlendKind::Alpha, hud.pause_box, FULL_UV, [1.0; 4], 0);
         }
 
-        // 6. Judge text (Preset B: `0.056 * design_h`, consistent across 4:3 tablets and 20:9 phones).
+        // 6. Judge text + optional FAST/SLOW indicator (ADR-0002 §6).
         if let Some(age) = last_hit_age
+            && let Some(kind) = last_judge_kind
             && age < 1.0
-            && tex_dims.loaded[TextureSlot::JudgeAtlas as usize]
         {
-            let kind = if config.auto_play { JudgeKind::Auto } else { JudgeKind::Perfect };
-            if let Some(region) = packs.game_ui.judge.regions.get(kind) {
-                let jw = packs.game_ui.judge.width.max(tex_dims.dims[TextureSlot::JudgeAtlas as usize].0).max(1);
-                let jh = packs.game_ui.judge.height.max(tex_dims.dims[TextureSlot::JudgeAtlas as usize].1).max(1);
-                let (u0, v0, u1, v1) = region.uv_bounds(jw, jh);
-                let pop = combo_pop_scale(age);
-                let fade_in = if last_hit_stacked { 1.0 } else { (age / 0.04).clamp(0.0, 1.0) as f32 };
-                let fade_out = ((1.0 - age) / 0.16).clamp(0.0, 1.0) as f32;
-                let alpha = fade_in * fade_out;
-                if alpha > 0.002 {
-                    let h = metrics.design_h * 0.056 * pop;
+            let pop = combo_pop_scale(age);
+            let fade_in = if last_hit_stacked { 1.0 } else { (age / 0.04).clamp(0.0, 1.0) as f32 };
+            let fade_out = ((1.0 - age) / 0.16).clamp(0.0, 1.0) as f32;
+            let alpha = fade_in * fade_out;
+            if alpha > 0.002 {
+                let h = metrics.design_h * 0.056 * pop;
+                let cx = metrics.center_x;
+                let cy = metrics.lane_height - metrics.design_h * 0.105;
+                if tex_dims.loaded[TextureSlot::JudgeAtlas as usize]
+                    && let Some(region) = packs.game_ui.judge.regions.get(kind)
+                {
+                    let jw = packs.game_ui.judge.width.max(tex_dims.dims[TextureSlot::JudgeAtlas as usize].0).max(1);
+                    let jh = packs.game_ui.judge.height.max(tex_dims.dims[TextureSlot::JudgeAtlas as usize].1).max(1);
+                    let (u0, v0, u1, v1) = region.uv_bounds(jw, jh);
                     let w = h * (region.w / region.h.max(1.0));
-                    let cx = metrics.center_x;
-                    let cy = metrics.lane_height - metrics.design_h * 0.105;
                     self.post_band.push_quad(
                         TextureSlot::JudgeAtlas,
                         BlendKind::Alpha,
@@ -1431,6 +1581,49 @@ impl SceneFrame {
                         [1.0, 1.0, 1.0, alpha],
                         0,
                     );
+                } else if !config.auto_play {
+                    let (label, col) = match kind {
+                        JudgeKind::Perfect => ("PERFECT", [1.0, 0.88, 0.35, alpha]),
+                        JudgeKind::Great => ("GREAT", [1.0, 0.45, 0.78, alpha]),
+                        JudgeKind::Good => ("GOOD", [0.35, 0.90, 0.55, alpha]),
+                        JudgeKind::Bad => ("BAD", [0.45, 0.65, 1.0, alpha]),
+                        JudgeKind::Miss => ("MISS", [0.78, 0.78, 0.82, alpha]),
+                        JudgeKind::Auto => ("AUTO", [0.45, 0.92, 1.0, alpha]),
+                        JudgeKind::Fast => ("FAST", [0.35, 0.85, 1.0, alpha]),
+                        JudgeKind::Slow => ("SLOW", [1.0, 0.48, 0.38, alpha]),
+                    };
+                    self.post_band.push_bitmap_text_aligned(label, cx, cy - h * 0.35, h * 0.7, col, 0.5);
+                }
+
+                if let Some(bias) = fast_slow_bias {
+                    let fs_kind = match bias {
+                        TimingBias::Fast => JudgeKind::Fast,
+                        TimingBias::Slow => JudgeKind::Slow,
+                    };
+                    let fs_h = metrics.design_h * 0.030 * pop;
+                    let fs_cy = cy - h * 0.78;
+                    if tex_dims.loaded[TextureSlot::JudgeAtlas as usize]
+                        && let Some(region) = packs.game_ui.judge.regions.get(fs_kind)
+                    {
+                        let jw = packs.game_ui.judge.width.max(tex_dims.dims[TextureSlot::JudgeAtlas as usize].0).max(1);
+                        let jh = packs.game_ui.judge.height.max(tex_dims.dims[TextureSlot::JudgeAtlas as usize].1).max(1);
+                        let (u0, v0, u1, v1) = region.uv_bounds(jw, jh);
+                        let fs_w = fs_h * (region.w / region.h.max(1.0));
+                        self.post_band.push_quad(
+                            TextureSlot::JudgeAtlas,
+                            BlendKind::Alpha,
+                            ScreenRect::new(cx - fs_w * 0.5, fs_cy - fs_h * 0.5, fs_w, fs_h),
+                            UvRect { u0, v0, u1, v1 },
+                            [1.0, 1.0, 1.0, alpha],
+                            0,
+                        );
+                    } else {
+                        let (label, col) = match bias {
+                            TimingBias::Fast => ("FAST", [0.35, 0.85, 1.0, alpha]),
+                            TimingBias::Slow => ("SLOW", [1.0, 0.48, 0.38, alpha]),
+                        };
+                        self.post_band.push_bitmap_text_aligned(label, cx, fs_cy - fs_h * 0.4, fs_h * 0.85, col, 0.5);
+                    }
                 }
             }
         }
@@ -1529,6 +1722,18 @@ impl SceneFrame {
         src_total_h: f32,
         slices: &[(f32, f32, bool); 4],
     ) {
+        self.emit_four_slice_tinted(slot, dest, src_total_w, src_total_h, slices, [1.0; 4]);
+    }
+
+    fn emit_four_slice_tinted(
+        &mut self,
+        slot: TextureSlot,
+        dest: ScreenRect,
+        src_total_w: f32,
+        src_total_h: f32,
+        slices: &[(f32, f32, bool); 4],
+        color: [f32; 4],
+    ) {
         let scale_y = dest.h / src_total_h.max(1.0);
         let fixed_w: f32 = slices.iter().filter(|s| !s.2).map(|s| s.1 * scale_y).sum();
         let flex_src_w: f32 = slices.iter().filter(|s| s.2).map(|s| s.1).sum();
@@ -1545,7 +1750,7 @@ impl SceneFrame {
                 BlendKind::Alpha,
                 ScreenRect::new(cur_x, dest.y, w, dest.h),
                 UvRect { u0: sx / src_total_w, v0: 0.0, u1: (sx + sw) / src_total_w, v1: 1.0 },
-                [1.0; 4],
+                color,
                 0,
             );
             cur_x += w;

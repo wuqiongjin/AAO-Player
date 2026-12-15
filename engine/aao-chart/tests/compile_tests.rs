@@ -560,3 +560,62 @@ fn slide_lanes_at_time_reports_all_folds_in_backflow_and_end_seconds_takes_max_t
     assert_close(lanes[1], 2.0 + 4.0 / 3.0, 1e-12);
     assert_close(lanes[2], 6.0, 1e-12);
 }
+
+#[test]
+fn classifies_straight_long_requiring_two_visible_nodes_and_all_projected_segments_same_lane() {
+    let json = r#"[
+        { "type": "BPM", "beat": 0, "bpm": 120 },
+        { "type": "Slide", "connections": [
+            { "beat": 1, "lane": 2 },
+            { "beat": 3, "lane": 2 }
+        ]},
+        { "type": "Slide", "connections": [
+            { "beat": 4, "lane": 2 },
+            { "beat": 6, "lane": 4 }
+        ]},
+        { "type": "Slide", "connections": [
+            { "beat": 7, "lane": 2 },
+            { "beat": 8, "lane": 2 },
+            { "beat": 9, "lane": 2 }
+        ]},
+        { "type": "Slide", "connections": [
+            { "beat": 10, "lane": 2 },
+            { "beat": 11, "lane": 4, "hidden": true },
+            { "beat": 12, "lane": 2 }
+        ]},
+        { "type": "Slide", "connections": [
+            { "beat": 13, "lane": 2 },
+            { "beat": 14, "lane": 2, "hidden": true },
+            { "beat": 15, "lane": 2 }
+        ]},
+        { "type": "Slide", "connections": [
+            { "beat": 16, "lane": 2 }
+        ]},
+        { "type": "Slide", "connections": [
+            { "beat": 17, "lane": 5, "hidden": true },
+            { "beat": 18, "lane": 2 },
+            { "beat": 20, "lane": 2 },
+            { "beat": 21, "lane": 0, "hidden": true }
+        ]}
+    ]"#;
+    let parsed = parse_chart_json(json).unwrap();
+    let compiled = compile_chart(&parsed, CompileOptions::default());
+
+    assert_eq!(compiled.slides.len(), 7);
+    assert!(compiled.slides[0].is_straight_long, "2-pt vertical long");
+    assert!(!compiled.slides[1].is_straight_long, "2-pt slanted slide");
+    assert!(!compiled.slides[2].is_straight_long, "3-pt vertical slide with Tick");
+    assert!(
+        !compiled.slides[3].is_straight_long,
+        "SP slide with hidden bend must NOT be classified as straight long"
+    );
+    assert!(compiled.slides[3].sp);
+    assert!(compiled.slides[4].is_straight_long, "SP slide with collinear hidden point");
+    assert!(compiled.slides[4].sp);
+    assert!(!compiled.slides[5].is_straight_long, "degenerate 1-pt slide");
+    assert!(
+        compiled.slides[6].is_straight_long,
+        "trimmed leading/trailing hidden points do not disqualify straight core"
+    );
+    assert!(compiled.slides[6].sp);
+}

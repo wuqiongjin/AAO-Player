@@ -41,6 +41,11 @@ pub fn audio_trigger_key_sound_spec(spec: aao_chart::KeySoundSpec, gain: f32) {
 }
 
 /// Updates the dedicated slide-hold loop channel from the gameplay thread.
+/// Fast non-blocking trigger path by direct `KeySoundId` (used by `aao-judge` tiered key sounds).
+pub fn audio_trigger_key_sound_id(id: KeySoundId, gain: f32) {
+    let _ = with_engine(|engine| engine.trigger_key_sound(id, gain));
+}
+
 pub fn audio_set_slide_hold_loop_active(active: bool) {
     let _ = with_engine(|engine| engine.set_slide_hold_loop(active));
 }

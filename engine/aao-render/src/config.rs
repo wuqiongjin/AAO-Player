@@ -1,5 +1,6 @@
 //! Runtime rendering configuration and discrete safe-area insets.
 
+use aao_judge::{FlickSwipeMode, JudgeConfig, JudgePreset, SlideRuleMode};
 use serde::{Deserialize, Serialize};
 
 /// Display safe-area insets in physical surface pixels (passed discretely on layout/rotation).
@@ -72,6 +73,30 @@ pub struct RenderConfig {
     /// Maximum player life (default 1000).
     #[serde(default = "default_life")]
     pub max_life: u32,
+    /// Ticket 05: judgement window preset (`comfortable` | `official` | `strict`).
+    #[serde(default)]
+    pub judge_preset: JudgePreset,
+    /// Ticket 05: adjacent-lane anti-steal optimization (default `true`).
+    #[serde(default = "default_true")]
+    pub adjacent_lane_anti_steal: bool,
+    /// Ticket 05: display `FAST / SLOW` indicator on `GREAT / GOOD / BAD` (default `true`).
+    #[serde(default = "default_true")]
+    pub show_fast_slow: bool,
+    /// Ticket 05: invincible / lock-HP toggle (prevents life loss and classifies run as practice).
+    #[serde(default)]
+    pub invincible: bool,
+    /// Ticket 05: explicit practice mode toggle.
+    #[serde(default)]
+    pub practice_mode: bool,
+    /// Ticket 05: mid-song start timestamp in seconds (`0.0` for normal start).
+    #[serde(default)]
+    pub start_seconds: f64,
+    /// Ticket 05: slide tracking rule mode (V1 default `officialSingleFinger`).
+    #[serde(default)]
+    pub slide_rule_mode: SlideRuleMode,
+    /// Ticket 05: flick activation rule mode (V1 default `freshTouchOnly`).
+    #[serde(default)]
+    pub flick_swipe_mode: FlickSwipeMode,
 }
 
 /// Calibrated judgement-line range: narrower than the official uncertainty band on purpose, so the
@@ -120,6 +145,14 @@ impl Default for RenderConfig {
             simultaneous_click_lines: true,
             life: default_life(),
             max_life: default_life(),
+            judge_preset: JudgePreset::default(),
+            adjacent_lane_anti_steal: true,
+            show_fast_slow: true,
+            invincible: false,
+            practice_mode: false,
+            start_seconds: 0.0,
+            slide_rule_mode: SlideRuleMode::default(),
+            flick_swipe_mode: FlickSwipeMode::default(),
         }
     }
 }
@@ -155,6 +188,33 @@ impl RenderConfig {
             simultaneous_click_lines: self.simultaneous_click_lines,
             life: self.life.min(self.max_life.max(1)),
             max_life: self.max_life.max(1),
+            judge_preset: self.judge_preset,
+            adjacent_lane_anti_steal: self.adjacent_lane_anti_steal,
+            show_fast_slow: self.show_fast_slow,
+            invincible: self.invincible,
+            practice_mode: self.practice_mode,
+            start_seconds: if self.start_seconds.is_finite() && self.start_seconds > 0.0 {
+                self.start_seconds
+            } else {
+                0.0
+            },
+            slide_rule_mode: self.slide_rule_mode,
+            flick_swipe_mode: self.flick_swipe_mode,
         }
+    }
+
+    #[inline]
+    pub fn judge_config(self) -> JudgeConfig {
+        JudgeConfig {
+            preset: self.judge_preset,
+            adjacent_lane_anti_steal: self.adjacent_lane_anti_steal,
+            show_fast_slow: self.show_fast_slow,
+            invincible: self.invincible,
+            practice_mode: self.practice_mode,
+            start_seconds: self.start_seconds,
+            slide_rule_mode: self.slide_rule_mode,
+            flick_swipe_mode: self.flick_swipe_mode,
+        }
+        .sanitized()
     }
 }
