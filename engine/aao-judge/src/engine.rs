@@ -236,6 +236,7 @@ pub struct JudgeEngine {
     slide_states: Vec<SlideState>,
     slide_node_indices: Vec<usize>,
     finished_slides: Vec<bool>,
+    held_slides: Vec<bool>,
     touches: ActiveTouchTracker,
     expire_cursor: usize,
     active_playable_count: u32,
@@ -268,6 +269,7 @@ impl JudgeEngine {
             slide_states: Vec::new(),
             slide_node_indices: Vec::new(),
             finished_slides: Vec::new(),
+            held_slides: Vec::new(),
             touches: ActiveTouchTracker::new(),
             expire_cursor: 0,
             active_playable_count: 0,
@@ -336,6 +338,7 @@ impl JudgeEngine {
                 *state = NoteState::Pending;
             }
         }
+        self.held_slides.fill(false);
         self.snapshot.any_hold_active = false;
         self.snapshot.clear_active_holds();
     }
@@ -351,6 +354,11 @@ impl JudgeEngine {
     #[inline]
     pub fn finished_slides(&self) -> &[bool] {
         &self.finished_slides
+    }
+
+    #[inline]
+    pub fn held_slides(&self) -> &[bool] {
+        &self.held_slides
     }
 
     #[inline]
@@ -488,17 +496,19 @@ impl JudgeEngine {
         self.snapshot.prune_hit_effects(now_sec);
         self.snapshot.clear_active_holds();
         let mut any_hold = false;
-        if anchor.is_playing {
-            for (si, slide) in self.slide_states.iter().enumerate() {
-                let slide_idx = si as u32;
-                let pre_start_auto_hold = slide.node_len > 0 && {
-                    let first_nidx = self.slide_node_indices[slide.node_start];
-                    self.note_states[first_nidx] == NoteState::Pending
-                        && now_sec < chart.notes[first_nidx].real_seconds
-                };
-                if pre_start_auto_hold {
-                    for band in chart.slide_bands(slide_idx) {
-                        if band.t0 != band.t1 && now_sec > band.min_time() && now_sec <= band.max_time() {
+        for (si, slide) in self.slide_states.iter().enumerate() {
+            let slide_idx = si as u32;
+            let pre_start_auto_hold = slide.node_len > 0 && {
+                let first_nidx = self.slide_node_indices[slide.node_start];
+                self.note_states[first_nidx] == NoteState::Pending
+                    && now_sec < chart.notes[first_nidx].real_seconds
+            };
+            let mut is_held = false;
+            if pre_start_auto_hold {
+                for band in chart.slide_bands(slide_idx) {
+                    if band.t0 != band.t1 && now_sec > band.min_time() && now_sec <= band.max_time() {
+                        is_held = true;
+                        if anchor.is_playing {
                             any_hold = true;
                             self.snapshot.push_active_hold(ActiveHoldVisual {
                                 slide_index: slide_idx,
@@ -507,7 +517,10 @@ impl JudgeEngine {
                             });
                         }
                     }
-                } else if slide.bound_pointer.is_some() && !slide.is_finished() && !slide.is_folded {
+                }
+            } else if slide.bound_pointer.is_some() && !slide.is_finished() && !slide.is_folded {
+                is_held = true;
+                if anchor.is_playing {
                     any_hold = true;
                     let mut emitted = false;
                     for band in chart.slide_bands(slide_idx) {
@@ -536,6 +549,7 @@ impl JudgeEngine {
                     }
                 }
             }
+            self.held_slides[si] = is_held;
         }
         self.snapshot.any_hold_active = any_hold;
         self.snapshot.combo = self.combo;
@@ -554,6 +568,7 @@ impl JudgeEngine {
         self.slide_states.clear();
         self.slide_node_indices.clear();
         self.finished_slides.clear();
+        self.held_slides.clear();
         self.touches.clear();
         self.expire_cursor = 0;
         self.active_playable_count = 0;
@@ -624,6 +639,7 @@ impl JudgeEngine {
 
         self.slide_states.reserve(num_slides);
         self.finished_slides.resize(num_slides, false);
+        self.held_slides.resize(num_slides, false);
         for (si, slide) in chart.slides.iter().enumerate() {
             let node_start = offsets[si];
             let node_len = counts[si];

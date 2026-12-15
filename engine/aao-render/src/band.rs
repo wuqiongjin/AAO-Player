@@ -91,7 +91,17 @@ pub fn build_slide_band_vertices(
     scratch: &mut BandBuilderScratch,
     out: &mut Vec<BandVertex>,
 ) {
-    build_slide_band_vertices_filtered(chart, metrics, config, now_sec, now_visual, None, scratch, out);
+    build_slide_band_vertices_filtered(chart, metrics, config, now_sec, now_visual, None, None, scratch, out);
+}
+
+#[allow(clippy::too_many_arguments)]
+/// Computes the positive `delta_visual` past the judgement line at which `field_y(approach_a)`
+/// reaches just past the bottom of the screen, staying below `approach_a`'s exponent clamp (`20`).
+#[inline]
+fn bottom_past_delta_visual(metrics: &FieldMetrics, duration: f64) -> f64 {
+    let a_bottom = (f64::from(metrics.surface_h) / f64::from(metrics.lane_height.max(1.0))).clamp(1.05, 1.8) + 0.05;
+    let exp_target = ((a_bottom - 0.05) / 0.95).ln() / 1.1f64.ln();
+    (duration * exp_target / 50.0).clamp(0.02, duration * 0.35)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -102,21 +112,24 @@ pub fn build_slide_band_vertices_filtered(
     now_sec: f64,
     now_visual: f64,
     hidden_slides: Option<&[bool]>,
+    held_slides: Option<&[bool]>,
     scratch: &mut BandBuilderScratch,
     out: &mut Vec<BandVertex>,
 ) {
     out.clear();
     let duration = approach_seconds(config.note_speed);
     let surface_h = metrics.surface_h.max(1.0) as i32;
+    let max_past_d = bottom_past_delta_visual(metrics, duration);
     // Approaching notes satisfy `now_visual - v in [-duration, 0]` => `v in [now_visual, now_visual + duration]`.
-    // Keep a small past margin for backflow segments whose visual distance dips below `now_visual`.
-    let min_v = now_visual - duration * 0.25;
+    // Unheld manual slides also extend past `a = 1.0` (`v < now_visual`) down to `max_past_d`.
+    let min_v = now_visual - max_past_d.max(duration * 0.25);
     let max_v = now_visual + duration;
 
     for (si, slide) in chart.slides.iter().enumerate() {
         if hidden_slides.and_then(|m| m.get(si).copied()).unwrap_or(false) {
             continue;
         }
+        let clip_to_judgement = held_slides.is_none_or(|m| m.get(si).copied().unwrap_or(false));
         let start_idx = slide.bands_start as usize;
         let end_idx = start_idx.saturating_add(slide.bands_len as usize);
         let Some(bands) = chart.bands.get(start_idx..end_idx) else {
@@ -131,7 +144,8 @@ pub fn build_slide_band_vertices_filtered(
             let b_t_max = b.t0.max(b.t1);
             let b_v_min = b.v0.min(b.v1);
             let b_v_max = b.v0.max(b.v1);
-            if b_t_max >= now_sec && b_v_max >= min_v && b_v_min <= max_v {
+            let time_ok = !clip_to_judgement || b_t_max >= now_sec;
+            if time_ok && b_v_max >= min_v && b_v_min <= max_v {
                 any_potentially_visible = true;
                 break;
             }
@@ -144,9 +158,15 @@ pub fn build_slide_band_vertices_filtered(
         scratch.chain.clear();
 
         for band in bands {
-            if let Some((p0, p1)) =
-                project_visible_segment(band, metrics, now_sec, now_visual, duration)
-            {
+            if let Some((p0, p1)) = project_visible_segment(
+                band,
+                metrics,
+                now_sec,
+                now_visual,
+                duration,
+                max_past_d,
+                clip_to_judgement,
+            ) {
                 if let Some(&prev) = scratch.chain.last() {
                     let contiguous = (prev.x - p0.x).abs() < 0.75 && (prev.y - p0.y).abs() < 0.75;
                     if contiguous {
@@ -180,37 +200,49 @@ fn project_visible_segment(
     now_sec: f64,
     now_visual: f64,
     duration: f64,
+    max_past_d: f64,
+    clip_to_judgement: bool,
 ) -> Option<(BandPoint, BandPoint)> {
-    if band.t0 < now_sec && band.t1 < now_sec {
-        return None;
-    }
-
-    let (v0, lane0) = if band.t0 < now_sec {
-        (now_visual, band.lane_at_time(now_sec))
+    let (v0, lane0, v1, lane1) = if clip_to_judgement {
+        if band.t0 < now_sec && band.t1 < now_sec {
+            return None;
+        }
+        let (v0, lane0) = if band.t0 < now_sec {
+            (now_visual, band.lane_at_time(now_sec))
+        } else {
+            (band.v0, band.lane0)
+        };
+        let (v1, lane1) = if band.t1 < now_sec {
+            (now_visual, band.lane_at_time(now_sec))
+        } else {
+            (band.v1, band.lane1)
+        };
+        (v0, lane0, v1, lane1)
     } else {
-        (band.v0, band.lane0)
-    };
-    let (v1, lane1) = if band.t1 < now_sec {
-        (now_visual, band.lane_at_time(now_sec))
-    } else {
-        (band.v1, band.lane1)
+        (band.v0, band.lane0, band.v1, band.lane1)
     };
 
     let d0 = now_visual - v0;
     let d1 = now_visual - v1;
-    if d0 < -duration && d1 < -duration {
+    if (d0 < -duration && d1 < -duration) || (d0 > max_past_d && d1 > max_past_d) {
         return None;
     }
 
     let (d0, lane0) = if d0 < -duration && d1 >= -duration && (d1 - d0).abs() > 1e-9 {
         let frac = (-duration - d0) / (d1 - d0);
         (-duration, lane0 + (lane1 - lane0) * frac)
+    } else if d0 > max_past_d && d1 <= max_past_d && (d1 - d0).abs() > 1e-9 {
+        let frac = (max_past_d - d0) / (d1 - d0);
+        (max_past_d, lane0 + (lane1 - lane0) * frac)
     } else {
         (d0, lane0)
     };
     let (d1, lane1) = if d1 < -duration && d0 >= -duration && (d0 - d1).abs() > 1e-9 {
         let frac = (-duration - d1) / (d0 - d1);
         (-duration, lane1 + (lane0 - lane1) * frac)
+    } else if d1 > max_past_d && d0 <= max_past_d && (d0 - d1).abs() > 1e-9 {
+        let frac = (max_past_d - d1) / (d0 - d1);
+        (max_past_d, lane1 + (lane0 - lane1) * frac)
     } else {
         (d1, lane1)
     };

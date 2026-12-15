@@ -905,3 +905,38 @@ fn real_150030_opening_backflow_slide_auto_holds_then_completes_on_release() {
     let res = eng.session_result();
     assert!(res.perfect >= 3, "Slide #13 Start + Tick + End must all hit PERFECT, got {res:?}");
 }
+
+
+#[test]
+fn held_slides_flag_tracks_manual_hold_unhit_pass_through_and_pre_start_auto_hold() {
+    let raw = r#"[
+        {"type":"BPM","beat":0,"bpm":120},
+        {"type":"Slide","connections":[
+            {"beat":2,"lane":2},
+            {"beat":4,"lane":2}
+        ]}
+    ]"#;
+    let chart = Arc::new(compile_chart(&parse_chart_json(raw).unwrap(), CompileOptions::default()));
+    let vp = viewport_1334();
+    let y = 560.0;
+    let mut eng = JudgeEngine::new(JudgeConfig::default());
+    eng.load_chart(Some(chart));
+    let mut audio = Vec::new();
+
+    // Unhit past Start (t=1.08s): held_slides[0] must be false so renderer does not clamp at judgement line.
+    let a = anchor_at(1.08, 1.0);
+    eng.step(&[], a, 1.08, vp, &mut audio);
+    assert_eq!(eng.held_slides(), &[false]);
+    assert_eq!(eng.finished_slides(), &[false]);
+
+    // Restart and hold Start -> held_slides[0] becomes true until release.
+    eng.reset_for_start(0.0);
+    let a = anchor_at(1.0, 1.0);
+    eng.step(&[make_touch(a, 1.0, 1, TouchPhase::Down, lane_x(vp, 2.0), y)], a, 1.0, vp, &mut audio);
+    assert_eq!(eng.held_slides(), &[true]);
+
+    let a = anchor_at(2.0, 1.0);
+    eng.step(&[make_touch(a, 2.0, 1, TouchPhase::Up, lane_x(vp, 2.0), y)], a, 2.0, vp, &mut audio);
+    assert_eq!(eng.held_slides(), &[false]);
+    assert_eq!(eng.finished_slides(), &[true]);
+}

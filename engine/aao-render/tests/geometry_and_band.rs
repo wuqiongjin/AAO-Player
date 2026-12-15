@@ -4,8 +4,8 @@ use aao_chart::{
     CompileOptions, TimeScaleKeyframe, TimeScaleTimeline, compile_chart, parse_chart_json,
 };
 use aao_render::{
-    BandBuilderScratch, BandPoint, FieldMetrics, HudLayout, RenderConfig, SafeInsetsPx, StageTier,
-    approach_a, approach_seconds, build_slide_band_vertices, split_band_at_folds,
+    BandBuilderScratch, BandPoint, BandVertex, FieldMetrics, HudLayout, RenderConfig, SafeInsetsPx, StageTier,
+    approach_a, approach_seconds, build_slide_band_vertices, build_slide_band_vertices_filtered, split_band_at_folds,
 };
 
 /// Calibrated official layout (see `docs/research/official-stage-geometry.md` §1):
@@ -384,4 +384,81 @@ fn hud_layout_respects_safe_insets_and_keeps_within_tier_ratio_invariant() {
 
     assert_tier(&[(2400, 1080), (2556, 1179), (1920, 1080)], StageTier::Phone, 0.2565);
     assert_tier(&[(2160, 1440), (2048, 1536), (2388, 1668), (2732, 2048)], StageTier::Tablet, 0.3396);
+}
+
+
+#[test]
+fn unheld_slide_bands_pass_past_judgement_line_while_held_bands_clip_at_line() {
+    let raw = r#"[
+        {"type":"BPM","beat":0,"bpm":120},
+        {"type":"Slide","connections":[
+            {"beat":2,"lane":2},
+            {"beat":6,"lane":4}
+        ]}
+    ]"#;
+    let parsed = parse_chart_json(raw).expect("parse slide");
+    let compiled = compile_chart(&parsed, CompileOptions::default());
+    let cfg = RenderConfig { note_speed: 9.5, ..RenderConfig::default() };
+    let metrics = FieldMetrics::compute(2412, 1080, cfg);
+    let mut scratch = BandBuilderScratch::with_capacity();
+    let mut verts: Vec<BandVertex> = Vec::with_capacity(256);
+
+    // At t=1.10s (Start was at 1.00s), an unheld slide's band head must cross below lane_height.
+    let hidden = [false];
+    let unheld = [false];
+    build_slide_band_vertices_filtered(
+        &compiled,
+        &metrics,
+        cfg,
+        1.10,
+        1.10,
+        Some(&hidden),
+        Some(&unheld),
+        &mut scratch,
+        &mut verts,
+    );
+    let max_y_unheld = verts.iter().map(|v| v.position[1]).fold(0.0f32, f32::max);
+    assert!(
+        max_y_unheld > metrics.lane_height + 50.0,
+        "expected unheld band to cross below judgement line {}, got max_y={max_y_unheld}",
+        metrics.lane_height
+    );
+
+    // Once held (held = [true]), the band head clips back cleanly at the judgement line (<= lane_height + 2px).
+    let held = [true];
+    build_slide_band_vertices_filtered(
+        &compiled,
+        &metrics,
+        cfg,
+        1.10,
+        1.10,
+        Some(&hidden),
+        Some(&held),
+        &mut scratch,
+        &mut verts,
+    );
+    let max_y_held = verts.iter().map(|v| v.position[1]).fold(0.0f32, f32::max);
+    assert!(
+        max_y_held <= metrics.lane_height + 2.0,
+        "expected held band to clip at judgement line {}, got max_y={max_y_held}",
+        metrics.lane_height
+    );
+    assert!(max_y_held >= metrics.lane_height - 2.0);
+
+    // Even after End (t=3.00s) has passed into the past window (t=3.05s), an unheld/missed band tail
+    // continues cleanly past the judgement line instead of vanishing abruptly at t=3.00s.
+    build_slide_band_vertices_filtered(
+        &compiled,
+        &metrics,
+        cfg,
+        3.05,
+        3.05,
+        Some(&hidden),
+        Some(&unheld),
+        &mut scratch,
+        &mut verts,
+    );
+    assert!(!verts.is_empty(), "expected unheld trailing band segment at t=3.05s to stay visible below line");
+    let min_y_tail = verts.iter().map(|v| v.position[1]).fold(f32::INFINITY, f32::min);
+    assert!(min_y_tail > metrics.lane_height);
 }
