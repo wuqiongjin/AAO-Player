@@ -218,6 +218,8 @@ pub struct CompiledPlayChart {
     pub simultaneous_lines: Vec<SimultaneousLine>,
     /// Flat lane pool indexed by [`SimultaneousLine::lanes_start`] and `lanes_len`.
     pub simultaneous_lanes_pool: Vec<f64>,
+    /// Parallel `CompiledPlayChart::notes` indices for each lane in `simultaneous_lanes_pool`.
+    pub simultaneous_note_indices_pool: Vec<u32>,
     /// Deduplicated and `1/sqrt(N)`-normalized auto key-sound events sorted by `real_seconds` ascending.
     pub auto_key_sound_events: Vec<AutoKeySoundEvent>,
     /// Total playable note count (equals `notes.len()`; excludes `time < 0` pre-origin hittables).
@@ -306,6 +308,14 @@ impl CompiledPlayChart {
         let end = start + line.lanes_len as usize;
         &self.simultaneous_lanes_pool[start..end]
     }
+
+    /// Parallel slice of `CompiledPlayChart::notes` indices participating in `line`.
+    #[inline]
+    pub fn simultaneous_note_indices(&self, line: &SimultaneousLine) -> &[u32] {
+        let start = line.lanes_start as usize;
+        let end = start + line.lanes_len as usize;
+        self.simultaneous_note_indices_pool.get(start..end).unwrap_or(&[])
+    }
 }
 
 /// Zero-allocation iterator over lanes covered by a `Directional` note (aligned with ADR-0014 §3).
@@ -358,7 +368,6 @@ pub fn compile_chart_with_time_scale(
     let mut bands = Vec::new();
     let mut pre_origin_skipped_count = 0usize;
     let mut end_seconds = 0.0_f64;
-    let mut sim_participants: Vec<SimParticipant> = Vec::new();
 
     for bpm in &bpm_events {
         let t = bpm_timeline.beat_to_seconds(bpm.beat);
@@ -399,13 +408,6 @@ pub fn compile_chart_with_time_scale(
                     },
                     key_sound,
                 });
-                sim_participants.push(SimParticipant {
-                    beat_key: quantize_beat_key(s.beat),
-                    beat: s.beat,
-                    real_seconds,
-                    visual_distance,
-                    lane,
-                });
                 if real_seconds > end_seconds {
                     end_seconds = real_seconds;
                 }
@@ -438,13 +440,6 @@ pub fn compile_chart_with_time_scale(
                     },
                     key_sound,
                 });
-                sim_participants.push(SimParticipant {
-                    beat_key: quantize_beat_key(d.beat),
-                    beat: d.beat,
-                    real_seconds,
-                    visual_distance,
-                    lane,
-                });
                 if real_seconds > end_seconds {
                     end_seconds = real_seconds;
                 }
@@ -457,7 +452,6 @@ pub fn compile_chart_with_time_scale(
                     notes: &mut notes,
                     slides: &mut slides,
                     bands: &mut bands,
-                    sim_participants: &mut sim_participants,
                     pre_origin_skipped_count: &mut pre_origin_skipped_count,
                     end_seconds: &mut end_seconds,
                 };
@@ -469,7 +463,28 @@ pub fn compile_chart_with_time_scale(
     // Sort playable notes by playback clock (`real_seconds`) ascending (stable).
     notes.sort_by(|a, b| a.real_seconds.total_cmp(&b.real_seconds));
 
-    let (simultaneous_lines, simultaneous_lanes_pool) = build_simultaneous_lines(&mut sim_participants);
+    let mut sim_participants: Vec<SimParticipant> = notes
+        .iter()
+        .enumerate()
+        .filter_map(|(note_idx, note)| {
+            let participates = match note.kind {
+                CompiledNoteKind::Single { .. } | CompiledNoteKind::Directional { .. } => true,
+                CompiledNoteKind::SlideNode { role, .. } => {
+                    role != SlideNodeRole::Tick
+                }
+            };
+            participates.then_some(SimParticipant {
+                beat_key: quantize_beat_key(note.beat),
+                beat: note.beat,
+                real_seconds: note.real_seconds,
+                visual_distance: note.visual_distance,
+                lane: note.lane,
+                note_index: note_idx as u32,
+            })
+        })
+        .collect();
+    let (simultaneous_lines, simultaneous_lanes_pool, simultaneous_note_indices_pool) =
+        build_simultaneous_lines(&mut sim_participants);
 
     // Build band block index (bands stay in chart array order!).
     let band_blocks = build_band_blocks(&bands, &time_scale_timeline);
@@ -489,6 +504,7 @@ pub fn compile_chart_with_time_scale(
         band_blocks,
         simultaneous_lines,
         simultaneous_lanes_pool,
+        simultaneous_note_indices_pool,
         auto_key_sound_events,
         playable_note_count,
         pre_origin_skipped_count,
@@ -502,6 +518,7 @@ struct SimParticipant {
     real_seconds: f64,
     visual_distance: f64,
     lane: f64,
+    note_index: u32,
 }
 
 struct SlideCompileCtx<'a> {
@@ -511,7 +528,6 @@ struct SlideCompileCtx<'a> {
     notes: &'a mut Vec<CompiledNote>,
     slides: &'a mut Vec<CompiledSlide>,
     bands: &'a mut Vec<SlideBand>,
-    sim_participants: &'a mut Vec<SimParticipant>,
     pre_origin_skipped_count: &'a mut usize,
     end_seconds: &'a mut f64,
 }
@@ -588,15 +604,6 @@ fn compile_slide(raw_connections: &[ParsedSlideConnection], ctx: &mut SlideCompi
             key_sound,
         });
 
-        if is_endpoint {
-            ctx.sim_participants.push(SimParticipant {
-                beat_key: quantize_beat_key(conn.beat),
-                beat: conn.beat,
-                real_seconds,
-                visual_distance,
-                lane,
-            });
-        }
         if real_seconds > *ctx.end_seconds {
             *ctx.end_seconds = real_seconds;
         }
@@ -670,14 +677,16 @@ fn compile_slide(raw_connections: &[ParsedSlideConnection], ctx: &mut SlideCompi
 
 fn build_simultaneous_lines(
     sim_participants: &mut [SimParticipant],
-) -> (Vec<SimultaneousLine>, Vec<f64>) {
+) -> (Vec<SimultaneousLine>, Vec<f64>, Vec<u32>) {
     sim_participants.sort_by(|a, b| {
         a.beat_key
             .cmp(&b.beat_key)
             .then_with(|| a.lane.total_cmp(&b.lane))
+            .then_with(|| a.note_index.cmp(&b.note_index))
     });
     let mut lines = Vec::new();
     let mut lanes_pool = Vec::new();
+    let mut note_indices_pool = Vec::new();
     let mut idx = 0;
     while idx < sim_participants.len() {
         let key = sim_participants[idx].beat_key;
@@ -691,6 +700,7 @@ fn build_simultaneous_lines(
             let mut max_lane = f64::NEG_INFINITY;
             for p in &sim_participants[idx..end] {
                 lanes_pool.push(p.lane);
+                note_indices_pool.push(p.note_index);
                 if p.lane < min_lane {
                     min_lane = p.lane;
                 }
@@ -712,7 +722,7 @@ fn build_simultaneous_lines(
         idx = end;
     }
     lines.sort_by(|a, b| a.real_seconds.total_cmp(&b.real_seconds));
-    (lines, lanes_pool)
+    (lines, lanes_pool, note_indices_pool)
 }
 
 #[inline]

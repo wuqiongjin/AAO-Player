@@ -340,6 +340,16 @@ fn groups_simultaneous_click_lines_for_endpoints_only() {
 
     assert_close(compiled.simultaneous_lines[1].real_seconds, 1.5, 1e-12);
     assert_eq!(compiled.simultaneous_lanes(&compiled.simultaneous_lines[1]), &[2.0, 6.0]);
+
+    for line in &compiled.simultaneous_lines {
+        let lanes = compiled.simultaneous_lanes(line);
+        let idxs = compiled.simultaneous_note_indices(line);
+        assert_eq!(lanes.len(), idxs.len());
+        for (&lane, &nidx) in lanes.iter().zip(idxs.iter()) {
+            assert_eq!(compiled.notes[nidx as usize].lane, lane);
+            assert_close(compiled.notes[nidx as usize].real_seconds, line.real_seconds, 1e-12);
+        }
+    }
 }
 
 #[test]

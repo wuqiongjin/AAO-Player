@@ -632,6 +632,7 @@ impl SceneFrame {
                     now_visual,
                     duration,
                     if active_judge.is_some() { config.start_seconds } else { 0.0 },
+                    active_judge,
                 );
             }
             self.emit_notes(chart, packs, tex_dims, metrics, config, now_sec, now_visual, duration, active_judge);
@@ -674,6 +675,7 @@ impl SceneFrame {
         now_visual: f64,
         duration: f64,
         start_seconds: f64,
+        judge: Option<&JudgeEngine>,
     ) {
         let slot = if tex_dims.loaded[TextureSlot::Simultaneous as usize] {
             TextureSlot::Simultaneous
@@ -699,16 +701,28 @@ impl SceneFrame {
             let Some(lanes) = chart.simultaneous_lanes_pool.get(start..end) else {
                 continue;
             };
+            let note_indices = chart.simultaneous_note_indices(line);
             if lanes.len() < 2 {
                 continue;
             }
             let a = approach_a(now_visual - line.visual_distance, duration);
             let mut min_x = f32::INFINITY;
             let mut max_x = f32::NEG_INFINITY;
-            for &lane in lanes {
+            let mut visible_count = 0usize;
+            for (i, &lane) in lanes.iter().enumerate() {
+                if let Some(j) = judge
+                    && let Some(&nidx) = note_indices.get(i)
+                    && !j.is_note_visible(nidx as usize)
+                {
+                    continue;
+                }
                 let x = metrics.lane_center_x(lane, a);
                 min_x = min_x.min(x);
                 max_x = max_x.max(x);
+                visible_count += 1;
+            }
+            if visible_count < 2 {
+                continue;
             }
             let h = metrics.dual_line_thickness(a);
             self.post_band.push_quad(

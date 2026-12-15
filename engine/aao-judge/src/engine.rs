@@ -20,7 +20,7 @@ use crate::touch::{ActiveTouchTracker, TouchEvent, TouchPhase};
 /// Maximum hit burst events retained in `JudgeRenderSnapshot` (matches `aao-render` ring capacity).
 pub const MAX_SNAPSHOT_HIT_EFFECTS: usize = 48;
 /// Maximum simultaneous held slide visuals retained in `JudgeRenderSnapshot`.
-pub const MAX_SNAPSHOT_ACTIVE_HOLDS: usize = 16;
+pub const MAX_SNAPSHOT_ACTIVE_HOLDS: usize = 32;
 /// Duration (seconds) a hit burst event remains in `JudgeRenderSnapshot`.
 pub const HIT_EFFECT_RETENTION_SEC: f64 = 0.65;
 
@@ -490,17 +490,49 @@ impl JudgeEngine {
         let mut any_hold = false;
         if anchor.is_playing {
             for (si, slide) in self.slide_states.iter().enumerate() {
-                if slide.bound_pointer.is_some() && !slide.is_finished() && !slide.is_folded {
-                    any_hold = true;
-                    let slide_idx = si as u32;
+                let slide_idx = si as u32;
+                let pre_start_auto_hold = slide.node_len > 0 && {
+                    let first_nidx = self.slide_node_indices[slide.node_start];
+                    self.note_states[first_nidx] == NoteState::Pending
+                        && now_sec < chart.notes[first_nidx].real_seconds
+                };
+                if pre_start_auto_hold {
                     for band in chart.slide_bands(slide_idx) {
-                        if band.t0 != band.t1 && band.covers_time(now_sec) {
+                        if band.t0 != band.t1 && now_sec > band.min_time() && now_sec <= band.max_time() {
+                            any_hold = true;
                             self.snapshot.push_active_hold(ActiveHoldVisual {
                                 slide_index: slide_idx,
                                 lane: band.lane_at_time(now_sec),
                                 hold_among: band.hold_among,
                             });
                         }
+                    }
+                } else if slide.bound_pointer.is_some() && !slide.is_finished() && !slide.is_folded {
+                    any_hold = true;
+                    let mut emitted = false;
+                    for band in chart.slide_bands(slide_idx) {
+                        if band.t0 != band.t1 && band.covers_time(now_sec) {
+                            emitted = true;
+                            self.snapshot.push_active_hold(ActiveHoldVisual {
+                                slide_index: slide_idx,
+                                lane: band.lane_at_time(now_sec),
+                                hold_among: band.hold_among,
+                            });
+                        }
+                    }
+                    if !emitted
+                        && let Some(nidx) = self.slide_next_note_index(si)
+                        && matches!(
+                            chart.notes[nidx].kind,
+                            CompiledNoteKind::SlideNode { role: SlideNodeRole::End, .. }
+                        )
+                        && now_sec > chart.notes[nidx].real_seconds
+                    {
+                        self.snapshot.push_active_hold(ActiveHoldVisual {
+                            slide_index: slide_idx,
+                            lane: chart.notes[nidx].lane,
+                            hold_among: false,
+                        });
                     }
                 }
             }
@@ -597,14 +629,12 @@ impl JudgeEngine {
             let node_len = counts[si];
             let slice = &self.slide_node_indices[node_start..node_start + node_len];
 
-            // A slide is folded iff any projected band reverses playback time (`t1 < t0`) or a
-            // visible node's role rank reverses in `real_seconds` order (never due to `t < 0`
-            // pre-origin clipping dropping Start/leading Ticks).
-            let mut is_folded = chart
-                .slide_bands(slide.slide_index)
-                .iter()
-                .any(|b| b.t1 < b.t0 - 1e-6);
-            if !is_folded && node_len >= 2 {
+            // A slide is folded iff its visible nodes' role rank reverses in playback (`real_seconds`)
+            // order. Slides whose `hidden` transition segments cross negative BPM (e.g. `150030`
+            // opening) while visible `Start -> Tick* -> End` remain monotonic keep full finger-bound
+            // slide tracking + pre-Start auto-hold visuals.
+            let mut is_folded = false;
+            if node_len >= 2 {
                 let mut prev_rank = 0u8;
                 for &nidx in slice {
                     let rank = match chart.notes[nidx].kind {
@@ -865,17 +895,19 @@ impl JudgeEngine {
                             && slide.is_some_and(|s| s.bound_pointer.is_none())
                             && self.slide_next_note_index(si) == Some(note_idx);
                         let is_long = slide.is_some_and(|s| s.is_straight_long);
-                        let min_dt = if is_long { -windows.bad_ms } else { 0.0 };
-                        let ok = can_recatch
-                            && dt_real_ms >= min_dt
-                            && dt_real_ms <= windows.slide_late_ms;
-                        let in_p = if is_long {
-                            dt_real_ms >= -windows.perfect_ms
-                                && dt_real_ms <= windows.slide_late_ms
+                        if is_long {
+                            let ok = can_recatch && dt_real_ms.abs() <= windows.bad_ms;
+                            (
+                                ok,
+                                dt_real_ms.abs() <= windows.perfect_ms,
+                                dt_real_ms > windows.perfect_ms,
+                            )
                         } else {
-                            ok
-                        };
-                        (ok, in_p, false)
+                            let ok = can_recatch
+                                && dt_real_ms >= 0.0
+                                && dt_real_ms <= windows.slide_late_ms;
+                            (ok, ok, false)
+                        }
                     } else {
                         (false, false, false)
                     }
@@ -1113,7 +1145,7 @@ impl JudgeEngine {
                 } else {
                     let is_straight_long =
                         self.slide_states.get(si).is_some_and(|s| s.is_straight_long);
-                    let late_sec = if is_folded {
+                    let late_sec = if is_folded || is_straight_long {
                         windows.bad_ms * 0.001 * rate
                     } else {
                         windows.slide_late_ms * 0.001 * rate
@@ -1205,9 +1237,10 @@ impl JudgeEngine {
                 let is_straight = self.slide_states[si].is_straight_long;
                 let dt_real_ms = (ev_time - note.real_seconds) / rate * 1000.0;
                 let win_start = if is_straight { -windows.bad_ms } else { 0.0 };
+                let win_end = if is_straight { windows.bad_ms } else { windows.slide_late_ms };
                 if dt_real_ms < win_start {
                     self.slide_states[si].end_flick_anchor = Some((ev.x_px, ev.y_px));
-                } else if dt_real_ms <= windows.slide_late_ms {
+                } else if dt_real_ms <= win_end {
                     let (ax, ay) = self.slide_states[si]
                         .end_flick_anchor
                         .unwrap_or((ev.x_px, ev.y_px));
@@ -1324,15 +1357,9 @@ impl JudgeEngine {
                 let grade = if !in_lane {
                     JudgeGrade::Miss
                 } else if is_straight {
-                    if dt_real_ms >= 0.0 && dt_real_ms <= windows.slide_late_ms {
-                        JudgeGrade::Perfect
-                    } else if dt_real_ms < 0.0 {
-                        windows
-                            .grade_five_tier(-dt_real_ms)
-                            .unwrap_or(JudgeGrade::Miss)
-                    } else {
-                        JudgeGrade::Miss
-                    }
+                    windows
+                        .grade_five_tier(dt_real_ms.abs())
+                        .unwrap_or(JudgeGrade::Miss)
                 } else if dt_real_ms >= -windows.perfect_ms && dt_real_ms <= windows.slide_late_ms {
                     JudgeGrade::Perfect
                 } else {
@@ -1349,6 +1376,7 @@ impl JudgeEngine {
                 ..
             } => {
                 let win_start = if is_straight { -windows.bad_ms } else { 0.0 };
+                let win_end = if is_straight { windows.bad_ms } else { windows.slide_late_ms };
                 let (ax, ay) = self.slide_states[si]
                     .end_flick_anchor
                     .unwrap_or((ev.x_px, ev.y_px));
@@ -1357,7 +1385,7 @@ impl JudgeEngine {
                 let on_lane = Self::is_in_lane_hitbox(note.lane, ax, viewport)
                     || Self::is_in_lane_hitbox(note.lane, ev.x_px, viewport);
                 let grade = if dt_real_ms >= win_start
-                    && dt_real_ms <= windows.slide_late_ms
+                    && dt_real_ms <= win_end
                     && dist >= threshold
                     && on_lane
                 {
@@ -1529,12 +1557,12 @@ impl JudgeEngine {
                 }
 
                 if let Some(pid) = self.slide_states[si].bound_pointer {
-                    let on_lane = self
+                    let hit_pos = self
                         .touches
                         .active_touches()
-                        .find(|t| t.pointer_id == pid)
-                        .is_some_and(|t| Self::is_in_lane_hitbox(note.lane, t.x_px, viewport));
-                    if on_lane {
+                        .find(|t| t.pointer_id == pid && Self::is_in_lane_hitbox(note.lane, t.x_px, viewport))
+                        .map(|t| (t.x_px, t.y_px));
+                    if let Some((tx, ty)) = hit_pos {
                         self.record_judgement(
                             chart,
                             nidx,
@@ -1543,6 +1571,7 @@ impl JudgeEngine {
                             now_sec,
                             out_audio,
                         );
+                        self.slide_states[si].end_flick_anchor = Some((tx, ty));
                         self.advance_slide_cursor(si);
                         continue;
                     }
@@ -1624,7 +1653,11 @@ impl JudgeEngine {
                         slide_index,
                         ..
                     } => {
-                        if self.slide_states.get(slide_index as usize).is_some_and(|s| s.is_folded) {
+                        if self
+                            .slide_states
+                            .get(slide_index as usize)
+                            .is_some_and(|s| s.is_folded || s.is_straight_long)
+                        {
                             windows.bad_ms
                         } else {
                             windows.slide_late_ms
@@ -1785,13 +1818,9 @@ fn is_better_candidate_tie_break(c: DownCandidate, best: DownCandidate) -> bool 
 #[inline]
 fn grade_slide_end_flick(windows: JudgeWindows, is_straight_long: bool, dt_real_ms: f64) -> JudgeGrade {
     if is_straight_long {
-        if dt_real_ms >= 0.0 {
-            JudgeGrade::Perfect
-        } else {
-            windows
-                .grade_five_tier(-dt_real_ms)
-                .unwrap_or(JudgeGrade::Miss)
-        }
+        windows
+            .grade_five_tier(dt_real_ms.abs())
+            .unwrap_or(JudgeGrade::Miss)
     } else {
         JudgeGrade::Perfect
     }

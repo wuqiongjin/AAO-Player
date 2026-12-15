@@ -305,3 +305,144 @@ fn manual_judge_mode_emits_hit_hold_fast_slow_and_practice_grey_score_in_o1_draw
     );
     assert!(!scene.post_band.vertices.is_empty());
 }
+
+
+#[test]
+fn simultaneous_click_line_drops_judged_note_and_disappears_when_fewer_than_two_remain() {
+    use std::sync::Arc;
+    use aao_audio::ClockAnchor;
+    use aao_judge::{JudgeEngine, JudgeViewport};
+
+    let json = r#"[
+        { "type": "BPM", "beat": 0, "bpm": 120 },
+        { "type": "Single", "beat": 4, "lane": 1 },
+        { "type": "Single", "beat": 4, "lane": 3 },
+        { "type": "Single", "beat": 4, "lane": 5 }
+    ]"#;
+    let chart = Arc::new(compile_chart(&parse_chart_json(json).unwrap(), CompileOptions::default()));
+    let cfg = RenderConfig {
+        auto_play: false,
+        simultaneous_click_lines: true,
+        ..RenderConfig::default()
+    };
+    let metrics = FieldMetrics::compute(1334, 750, cfg);
+    let hud = HudLayout::compute(&metrics, SafeInsetsPx::default());
+    let vp = JudgeViewport {
+        surface_w: metrics.surface_w,
+        surface_h: metrics.surface_h,
+        center_x: metrics.center_x,
+        lane_width: metrics.lane_width,
+        hud_bottom_y: hud.score_box.bottom().max(hud.life_box.bottom()).max(hud.pause_box.bottom()),
+        mirror: false,
+    };
+
+    let mut packs = VisualPackBundle::default();
+    packs.note_skin.simultaneous_path = Some("sim.png".to_string());
+    let mut dims = TextureDimensions::default();
+    dims.loaded[TextureSlot::Simultaneous as usize] = true;
+    dims.loaded[TextureSlot::Procedural as usize] = true;
+
+    let sim_line_bounds = |scene: &SceneFrame| -> Option<(f32, f32)> {
+        let mut min_x = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut found = false;
+        for b in &scene.post_band.batches {
+            if b.slot == TextureSlot::Simultaneous {
+                found = true;
+                let s = b.vertex_start as usize;
+                let e = s + b.vertex_count as usize;
+                for v in &scene.post_band.vertices[s..e] {
+                    min_x = min_x.min(v.pos[0]);
+                    max_x = max_x.max(v.pos[0]);
+                }
+            }
+        }
+        found.then_some((min_x, max_x))
+    };
+
+    let mut judge = JudgeEngine::new(cfg.judge_config());
+    judge.load_chart(Some(Arc::clone(&chart)));
+    let mut audio = Vec::new();
+    let touches = ActiveTouchTracker::new();
+    let mut scene = SceneFrame::new();
+
+    // Before any hit (t=1.90s): line connects lanes 1..=5
+    let a0 = ClockAnchor::new(1_900_000_000, 1.90, 1.0, 0.0, 0.0, true, false);
+    judge.step(&[], a0, 1.90, vp, &mut audio);
+    scene.build_with_judge(
+        Some(&chart),
+        &packs,
+        &dims,
+        &metrics,
+        cfg,
+        SafeInsetsPx::default(),
+        &touches,
+        FrameTelemetry { fps: 120.0, now_sec: 1.90, is_playing: true, ..Default::default() },
+        Some(&judge),
+    );
+    let (x0, x1) = sim_line_bounds(&scene).expect("3-note chord line must be visible");
+    let app_a = aao_render::approach_a(1.90 - 2.0, aao_render::approach_seconds(cfg.note_speed));
+    assert!((x0 - metrics.lane_center_x(1.0, app_a)).abs() < 1.0);
+    assert!((x1 - metrics.lane_center_x(5.0, app_a)).abs() < 1.0);
+
+    // Hit lane 1 early at t=1.92s (-80ms) -> line must shrink to connect lanes 3..=5 only!
+    let a1 = ClockAnchor::new(1_920_000_000, 1.92, 1.0, 0.0, 0.0, true, false);
+    judge.step(
+        &[TouchEvent {
+            pointer_id: 1,
+            phase: TouchPhase::Down,
+            x_px: metrics.lane_center_x(1.0, 1.0),
+            y_px: 560.0,
+            host_time_ns: 1_920_000_000,
+            is_historical: false,
+        }],
+        a1,
+        1.92,
+        vp,
+        &mut audio,
+    );
+    scene.build_with_judge(
+        Some(&chart),
+        &packs,
+        &dims,
+        &metrics,
+        cfg,
+        SafeInsetsPx::default(),
+        &touches,
+        FrameTelemetry { fps: 120.0, now_sec: 1.92, is_playing: true, ..Default::default() },
+        Some(&judge),
+    );
+    let (sx0, sx1) = sim_line_bounds(&scene).expect("remaining 2-note chord line must shrink to lanes 3..=5");
+    let app_a1 = aao_render::approach_a(1.92 - 2.0, aao_render::approach_seconds(cfg.note_speed));
+    assert!((sx0 - metrics.lane_center_x(3.0, app_a1)).abs() < 1.0);
+    assert!((sx1 - metrics.lane_center_x(5.0, app_a1)).abs() < 1.0);
+
+    // Hit lane 3 early at t=1.94s -> only lane 5 left (< 2) -> line must disappear completely!
+    let a2 = ClockAnchor::new(1_940_000_000, 1.94, 1.0, 0.0, 0.0, true, false);
+    judge.step(
+        &[TouchEvent {
+            pointer_id: 2,
+            phase: TouchPhase::Down,
+            x_px: metrics.lane_center_x(3.0, 1.0),
+            y_px: 560.0,
+            host_time_ns: 1_940_000_000,
+            is_historical: false,
+        }],
+        a2,
+        1.94,
+        vp,
+        &mut audio,
+    );
+    scene.build_with_judge(
+        Some(&chart),
+        &packs,
+        &dims,
+        &metrics,
+        cfg,
+        SafeInsetsPx::default(),
+        &touches,
+        FrameTelemetry { fps: 120.0, now_sec: 1.94, is_playing: true, ..Default::default() },
+        Some(&judge),
+    );
+    assert!(sim_line_bounds(&scene).is_none(), "simultaneous line must disappear when < 2 unjudged notes remain");
+}

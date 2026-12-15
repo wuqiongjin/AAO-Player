@@ -278,12 +278,17 @@ fn slice2_slides_long_vs_curved_mid_drift_single_finger_recatch_and_pause() {
     assert_eq!(eng.snapshot().last_judge.unwrap().grade, JudgeGrade::Good);
     assert!(!eng.snapshot().any_hold_active);
 
-    // Slide 1: Start at 4.0s, late release at 6.180s (+180ms <= +200ms) -> PERFECT
+    // Slide 1: Start at 4.0s, late release at 6.080s (+80ms in symmetric 5-tier) -> GREAT (SLOW);
+    // hold stays active even at 6.040s before Up!
     let a = anchor_at(4.0, 1.0);
     eng.step(&[make_touch(a, 4.0, 2, TouchPhase::Down, lane_x(vp, 4.0), y)], a, 4.0, vp, &mut audio);
-    let a = anchor_at(6.18, 1.0);
-    eng.step(&[make_touch(a, 6.18, 2, TouchPhase::Up, lane_x(vp, 4.0), y)], a, 6.18, vp, &mut audio);
-    assert_eq!(eng.snapshot().last_judge.unwrap().grade, JudgeGrade::Perfect);
+    let a = anchor_at(6.04, 1.0);
+    eng.step(&[], a, 6.04, vp, &mut audio);
+    assert!(eng.snapshot().any_hold_active, "hold must remain active while waiting for late tail release");
+    let a = anchor_at(6.08, 1.0);
+    eng.step(&[make_touch(a, 6.08, 2, TouchPhase::Up, lane_x(vp, 4.0), y)], a, 6.08, vp, &mut audio);
+    assert_eq!(eng.snapshot().last_judge.unwrap().grade, JudgeGrade::Great);
+    assert_eq!(eng.snapshot().last_judge.unwrap().timing_bias, Some(TimingBias::Slow));
 
     // B. Non-straight SlideEnd (curved 2-pt & SP hidden bend): -80ms early release -> MISS (P/M only, [-50, +200])
     let curved_json = r#"[
@@ -783,4 +788,120 @@ fn spec_review_regressions_extreme_out_of_range_pre_origin_slide_and_fc_guard() 
     let r = eng.session_result();
     assert_eq!(r.perfect, 2);
     assert_eq!(r.achievement, Achievement::AllPerfect);
+}
+
+
+#[test]
+fn straight_long_symmetric_late_miss_and_backflow_prestart_auto_hold_with_clean_tail_release() {
+    let vp = viewport_1334();
+    let y = 560.0;
+    let lw = vp.lane_width;
+    let mut audio = Vec::new();
+
+    // 1. Straight LongEnd & LongEndFlick expire at +bad_ms (150ms), NOT +200ms!
+    let long_json = r#"[
+        { "type": "BPM", "beat": 0, "bpm": 120 },
+        { "type": "Slide", "connections": [{ "beat": 2, "lane": 1 }, { "beat": 4, "lane": 1 }] },
+        { "type": "Slide", "connections": [{ "beat": 6, "lane": 3 }, { "beat": 8, "lane": 3, "flick": true }] }
+    ]"#;
+    let chart = Arc::new(compile_chart(&parse_chart_json(long_json).unwrap(), CompileOptions::default()));
+    let mut eng = JudgeEngine::new(JudgeConfig::default());
+    eng.load_chart(Some(chart));
+
+    // Slide 0: Start at 1.0s, End at 2.0s; release at 2.165s (+165ms > 150ms) -> expired MISS!
+    let a = anchor_at(1.0, 1.0);
+    eng.step(&[make_touch(a, 1.0, 1, TouchPhase::Down, lane_x(vp, 1.0), y)], a, 1.0, vp, &mut audio);
+    let a = anchor_at(2.165, 1.0);
+    eng.step(&[make_touch(a, 2.165, 1, TouchPhase::Up, lane_x(vp, 1.0), y)], a, 2.165, vp, &mut audio);
+    assert_eq!(eng.session_result().miss, 1, "straight LongEnd > +150ms must MISS");
+
+    // Slide 1 (LongEndFlick): Start at 3.0s, End at 4.0s; swipe at 4.120s (+120ms -> GOOD SLOW!)
+    let a = anchor_at(3.0, 1.0);
+    eng.step(&[make_touch(a, 3.0, 2, TouchPhase::Down, lane_x(vp, 3.0), y)], a, 3.0, vp, &mut audio);
+    let a = anchor_at(4.12, 1.0);
+    eng.step(&[make_touch(a, 4.12, 2, TouchPhase::Move, lane_x(vp, 3.0) + 0.35 * lw, y)], a, 4.12, vp, &mut audio);
+    assert_eq!(eng.snapshot().last_judge.unwrap().grade, JudgeGrade::Good);
+    assert_eq!(eng.snapshot().last_judge.unwrap().timing_bias, Some(TimingBias::Slow));
+
+    // 2. Backflow slide mimicking 150030 opening:
+    // BPM 0:120, 8:-120, 12:120 -> beat 8 = 4.0s, beat 12 = 2.0s, beat 16 = 4.0s, beat 18 = 5.0s
+    // Slide: Start(beat 8, 4.0s, lane 6) -> hidden(beat 12, 2.0s, lane 6) -> hidden(beat 16, 4.0s, lane 6) -> Tick(beat 17, 4.5s, lane 5) -> End(beat 18, 5.0s, lane 5)
+    let bf_json = r#"[
+        { "type": "BPM", "beat": 0, "bpm": 120 },
+        { "type": "BPM", "beat": 8, "bpm": -120 },
+        { "type": "BPM", "beat": 12, "bpm": 120 },
+        { "type": "Slide", "connections": [
+            { "beat": 8, "lane": 6 },
+            { "beat": 12, "lane": 6, "hidden": true },
+            { "beat": 16, "lane": 6, "hidden": true },
+            { "beat": 17, "lane": 5 },
+            { "beat": 18, "lane": 5 }
+        ]}
+    ]"#;
+    let bf_chart = Arc::new(compile_chart(&parse_chart_json(bf_json).unwrap(), CompileOptions::default()));
+    let mut bf_eng = JudgeEngine::new(JudgeConfig::default());
+    bf_eng.load_chart(Some(bf_chart));
+
+    // At t=3.0s (during hidden backflow [2.0s, 4.0s) BEFORE Start at 4.0s), NO touch is held,
+    // yet screen must auto-hold active bands!
+    let a = anchor_at(3.0, 1.0);
+    bf_eng.step(&[], a, 3.0, vp, &mut audio);
+    assert!(bf_eng.snapshot().any_hold_active, "pre-Start backflow hidden bands must auto-hold");
+    assert_eq!(bf_eng.snapshot().active_holds().count(), 2);
+
+    // At t=4.0s, tap Start (lane 6), slide to lane 5 through Tick (4.5s), release at End (5.0s) -> ALL PERFECT!
+    let a = anchor_at(4.0, 1.0);
+    bf_eng.step(&[make_touch(a, 4.0, 10, TouchPhase::Down, lane_x(vp, 6.0), y)], a, 4.0, vp, &mut audio);
+    assert!(bf_eng.snapshot().any_hold_active);
+    let a = anchor_at(4.51, 1.0);
+    bf_eng.step(&[make_touch(a, 4.51, 10, TouchPhase::Move, lane_x(vp, 5.0), y)], a, 4.51, vp, &mut audio);
+    let a = anchor_at(5.0, 1.0);
+    bf_eng.step(&[make_touch(a, 5.0, 10, TouchPhase::Up, lane_x(vp, 5.0), y)], a, 5.0, vp, &mut audio);
+    let r = bf_eng.session_result();
+    assert_eq!(r.perfect, 3, "Start + Tick + End across backflow slide must all be PERFECT");
+    assert_eq!(r.miss, 0);
+    assert_eq!(r.achievement, Achievement::AllPerfect);
+}
+
+
+#[test]
+fn real_150030_opening_backflow_slide_auto_holds_then_completes_on_release() {
+    let chart_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.local-assets/test-media/charts/150030.json");
+    if !chart_path.exists() {
+        if std::env::var("AAO_REQUIRE_REAL_MEDIA").as_deref() == Ok("1") {
+            panic!("Missing stress chart 150030 at {}", chart_path.display());
+        }
+        return;
+    }
+    let raw = std::fs::read_to_string(&chart_path).expect("read 150030.json");
+    let chart = Arc::new(compile_chart(&parse_chart_json(&raw).unwrap(), CompileOptions::default()));
+    let vp = viewport_1334();
+    let y = 560.0;
+    let mut audio = Vec::new();
+
+    // Start at 4.9s (inside opening backflow region [4.8s, 12.8s) before Slide #13 Start at 12.8s)
+    let mut eng = JudgeEngine::new(JudgeConfig {
+        start_seconds: 4.9,
+        ..JudgeConfig::default()
+    });
+    eng.load_chart(Some(Arc::clone(&chart)));
+
+    // No finger pressed at t=6.0s -> pre-Start hidden backflow bands must auto-hold!
+    let a = anchor_at(6.0, 1.0);
+    eng.step(&[], a, 6.0, vp, &mut audio);
+    assert!(eng.snapshot().any_hold_active, "150030 opening backflow must auto-hold before Start");
+    assert_eq!(eng.snapshot().active_holds().count(), 8);
+
+    // At t=12.8s, tap Start on lane 6, slide to lane 5 for Tick (13.067s), release at End (13.333s)
+    let a = anchor_at(12.8, 1.0);
+    eng.step(&[make_touch(a, 12.8, 1, TouchPhase::Down, lane_x(vp, 6.0), y)], a, 12.8, vp, &mut audio);
+    assert!(eng.snapshot().any_hold_active);
+    let a = anchor_at(13.08, 1.0);
+    eng.step(&[make_touch(a, 13.08, 1, TouchPhase::Move, lane_x(vp, 5.0), y)], a, 13.08, vp, &mut audio);
+    let a = anchor_at(13.333, 1.0);
+    eng.step(&[make_touch(a, 13.333, 1, TouchPhase::Up, lane_x(vp, 5.0), y)], a, 13.333, vp, &mut audio);
+
+    let res = eng.session_result();
+    assert!(res.perfect >= 3, "Slide #13 Start + Tick + End must all hit PERFECT, got {res:?}");
 }
