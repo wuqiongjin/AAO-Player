@@ -908,12 +908,14 @@ fn real_150030_opening_backflow_slide_auto_holds_then_completes_on_release() {
 
 
 #[test]
-fn held_slides_flag_tracks_manual_hold_unhit_pass_through_and_pre_start_auto_hold() {
+fn slide_clip_times_track_unhit_early_lift_pre_origin_skip_and_folded_guards() {
+    // Part 1: Multi-node slide clip time: unhit stays -INF, early lift freezes at t_lift.
     let raw = r#"[
         {"type":"BPM","beat":0,"bpm":120},
         {"type":"Slide","connections":[
             {"beat":2,"lane":2},
-            {"beat":4,"lane":2}
+            {"beat":4,"lane":2},
+            {"beat":6,"lane":2}
         ]}
     ]"#;
     let chart = Arc::new(compile_chart(&parse_chart_json(raw).unwrap(), CompileOptions::default()));
@@ -923,20 +925,67 @@ fn held_slides_flag_tracks_manual_hold_unhit_pass_through_and_pre_start_auto_hol
     eng.load_chart(Some(chart));
     let mut audio = Vec::new();
 
-    // Unhit past Start (t=1.08s): held_slides[0] must be false so renderer does not clamp at judgement line.
+    // Unhit past Start (t=1.08s): clip time remains -INF so renderer draws full unhit band below line.
     let a = anchor_at(1.08, 1.0);
     eng.step(&[], a, 1.08, vp, &mut audio);
-    assert_eq!(eng.held_slides(), &[false]);
+    assert!(eng.slide_clip_times()[0].is_infinite() && eng.slide_clip_times()[0].is_sign_negative());
     assert_eq!(eng.finished_slides(), &[false]);
 
-    // Restart and hold Start -> held_slides[0] becomes true until release.
+    // Restart, hold Start at 1.0s, continue holding at 1.4s, then lift early at 1.5s before Tick(2.0s):
+    // clip time must track up to ~1.5s and freeze there so consumed [1.0, 1.5] never re-appears.
     eng.reset_for_start(0.0);
     let a = anchor_at(1.0, 1.0);
     eng.step(&[make_touch(a, 1.0, 1, TouchPhase::Down, lane_x(vp, 2.0), y)], a, 1.0, vp, &mut audio);
-    assert_eq!(eng.held_slides(), &[true]);
+    assert!((eng.slide_clip_times()[0] - 1.0).abs() < 1e-6);
 
-    let a = anchor_at(2.0, 1.0);
-    eng.step(&[make_touch(a, 2.0, 1, TouchPhase::Up, lane_x(vp, 2.0), y)], a, 2.0, vp, &mut audio);
-    assert_eq!(eng.held_slides(), &[false]);
-    assert_eq!(eng.finished_slides(), &[true]);
+    let a = anchor_at(1.4, 1.0);
+    eng.step(&[], a, 1.4, vp, &mut audio);
+    assert!((eng.slide_clip_times()[0] - 1.4).abs() < 1e-6);
+
+    let a = anchor_at(1.5, 1.0);
+    eng.step(&[make_touch(a, 1.5, 1, TouchPhase::Up, lane_x(vp, 2.0), y)], a, 1.5, vp, &mut audio);
+    let frozen_clip = eng.slide_clip_times()[0];
+    assert!((frozen_clip - 1.4).abs() < 1e-6 || (frozen_clip - 1.5).abs() < 1e-6);
+
+    let a = anchor_at(1.6, 1.0);
+    eng.step(&[], a, 1.6, vp, &mut audio);
+    assert!(
+        (eng.slide_clip_times()[0] - frozen_clip).abs() < 1e-9,
+        "frozen early-lift clip must not jump back or advance while unbound"
+    );
+
+    // Part 2: Pre-origin Start-skipped slide (Start at beat -2 < t=0, End at beat 4 -> first visible node is End)
+    // must NOT trigger pre_start_auto_hold!
+    let pre_origin_raw = r#"[
+        {"type":"BPM","beat":0,"bpm":120},
+        {"type":"Slide","connections":[
+            {"beat":-2,"lane":3},
+            {"beat":4,"lane":3}
+        ]}
+    ]"#;
+    let pre_chart = Arc::new(compile_chart(&parse_chart_json(pre_origin_raw).unwrap(), CompileOptions::default()));
+    let mut pre_eng = JudgeEngine::new(JudgeConfig::default());
+    pre_eng.load_chart(Some(pre_chart));
+    let a = anchor_at(0.5, 1.0);
+    pre_eng.step(&[], a, 0.5, vp, &mut audio);
+    assert!(!pre_eng.snapshot().any_hold_active, "pre-origin Start-skipped slide must not trigger pre_start_auto_hold");
+    assert!(pre_eng.slide_clip_times()[0].is_infinite() && pre_eng.slide_clip_times()[0].is_sign_negative());
+
+    // Part 3: Folded slide with Start/End reversed under negative BPM must NOT trigger pre_start_auto_hold!
+    let folded_raw = r#"[
+        {"type":"BPM","beat":0,"bpm":120},
+        {"type":"BPM","beat":2,"bpm":-120},
+        {"type":"BPM","beat":6,"bpm":120},
+        {"type":"Slide","connections":[
+            {"beat":2,"lane":1},
+            {"beat":4,"lane":2},
+            {"beat":8,"lane":3}
+        ]}
+    ]"#;
+    let folded_chart = Arc::new(compile_chart(&parse_chart_json(folded_raw).unwrap(), CompileOptions::default()));
+    let mut folded_eng = JudgeEngine::new(JudgeConfig::default());
+    folded_eng.load_chart(Some(folded_chart));
+    let a = anchor_at(0.5, 1.0);
+    folded_eng.step(&[], a, 0.5, vp, &mut audio);
+    assert!(!folded_eng.snapshot().any_hold_active, "folded slide must not trigger pre_start_auto_hold");
 }

@@ -3,7 +3,7 @@
 use std::fmt::Write;
 
 use aao_chart::{CompiledNoteKind, CompiledPlayChart, Direction, SlideNodeRole};
-use aao_judge::{ActiveTouchTracker, JudgeEngine, JudgeGrade, TimingBias};
+use aao_judge::{ActiveTouchTracker, JudgeEngine, JudgeGrade, MAX_SNAPSHOT_ACTIVE_HOLDS, TimingBias};
 use bytemuck::{Pod, Zeroable};
 
 use crate::assets::{JudgeKind, PackRect, VisualPackBundle};
@@ -428,7 +428,7 @@ impl SceneFrame {
             post_band: SpriteBatchList::with_capacity(),
             visible_notes: Vec::with_capacity(256),
             active_effects: Vec::with_capacity(48),
-            active_holds: Vec::with_capacity(16),
+            active_holds: Vec::with_capacity(MAX_SNAPSHOT_ACTIVE_HOLDS),
             text_buf: String::with_capacity(96),
         }
     }

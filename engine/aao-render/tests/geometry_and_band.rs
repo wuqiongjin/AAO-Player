@@ -403,9 +403,9 @@ fn unheld_slide_bands_pass_past_judgement_line_while_held_bands_clip_at_line() {
     let mut scratch = BandBuilderScratch::with_capacity();
     let mut verts: Vec<BandVertex> = Vec::with_capacity(256);
 
-    // At t=1.10s (Start was at 1.00s), an unheld slide's band head must cross below lane_height.
+    // At t=1.10s (Start was at 1.00s), an unheld slide's band head (clip = NEG_INFINITY) crosses below lane_height.
     let hidden = [false];
-    let unheld = [false];
+    let unclipped = [f64::NEG_INFINITY];
     build_slide_band_vertices_filtered(
         &compiled,
         &metrics,
@@ -413,7 +413,7 @@ fn unheld_slide_bands_pass_past_judgement_line_while_held_bands_clip_at_line() {
         1.10,
         1.10,
         Some(&hidden),
-        Some(&unheld),
+        Some(&unclipped),
         &mut scratch,
         &mut verts,
     );
@@ -424,8 +424,8 @@ fn unheld_slide_bands_pass_past_judgement_line_while_held_bands_clip_at_line() {
         metrics.lane_height
     );
 
-    // Once held (held = [true]), the band head clips back cleanly at the judgement line (<= lane_height + 2px).
-    let held = [true];
+    // While actively held at t=1.10s (clip = 1.10), the band head clips cleanly at the judgement line.
+    let held_now = [1.10];
     build_slide_band_vertices_filtered(
         &compiled,
         &metrics,
@@ -433,7 +433,7 @@ fn unheld_slide_bands_pass_past_judgement_line_while_held_bands_clip_at_line() {
         1.10,
         1.10,
         Some(&hidden),
-        Some(&held),
+        Some(&held_now),
         &mut scratch,
         &mut verts,
     );
@@ -445,6 +445,26 @@ fn unheld_slide_bands_pass_past_judgement_line_while_held_bands_clip_at_line() {
     );
     assert!(max_y_held >= metrics.lane_height - 2.0);
 
+    // If held up to 1.50s and released early, at t=1.55s only [1.50, 3.00] flows below judgement line:
+    // the consumed [1.00, 1.50] prefix stays clipped (projected cutoff from t=1.50, not t=1.00).
+    let lifted_at_150 = [1.50];
+    build_slide_band_vertices_filtered(
+        &compiled,
+        &metrics,
+        cfg,
+        1.55,
+        1.55,
+        Some(&hidden),
+        Some(&lifted_at_150),
+        &mut scratch,
+        &mut verts,
+    );
+    let max_y_lifted = verts.iter().map(|v| v.position[1]).fold(0.0f32, f32::max);
+    assert!(
+        max_y_lifted > metrics.lane_height && max_y_lifted < metrics.surface_h,
+        "expected early-lifted band cutoff at t=1.50s to flow just below judgement line without reaching screen bottom, got {max_y_lifted}"
+    );
+
     // Even after End (t=3.00s) has passed into the past window (t=3.05s), an unheld/missed band tail
     // continues cleanly past the judgement line instead of vanishing abruptly at t=3.00s.
     build_slide_band_vertices_filtered(
@@ -454,7 +474,7 @@ fn unheld_slide_bands_pass_past_judgement_line_while_held_bands_clip_at_line() {
         3.05,
         3.05,
         Some(&hidden),
-        Some(&unheld),
+        Some(&unclipped),
         &mut scratch,
         &mut verts,
     );

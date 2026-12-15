@@ -236,7 +236,7 @@ pub struct JudgeEngine {
     slide_states: Vec<SlideState>,
     slide_node_indices: Vec<usize>,
     finished_slides: Vec<bool>,
-    held_slides: Vec<bool>,
+    slide_clip_times: Vec<f64>,
     touches: ActiveTouchTracker,
     expire_cursor: usize,
     active_playable_count: u32,
@@ -269,7 +269,7 @@ impl JudgeEngine {
             slide_states: Vec::new(),
             slide_node_indices: Vec::new(),
             finished_slides: Vec::new(),
-            held_slides: Vec::new(),
+            slide_clip_times: Vec::new(),
             touches: ActiveTouchTracker::new(),
             expire_cursor: 0,
             active_playable_count: 0,
@@ -338,7 +338,6 @@ impl JudgeEngine {
                 *state = NoteState::Pending;
             }
         }
-        self.held_slides.fill(false);
         self.snapshot.any_hold_active = false;
         self.snapshot.clear_active_holds();
     }
@@ -356,9 +355,10 @@ impl JudgeEngine {
         &self.finished_slides
     }
 
+    /// Per-slide consumed band cutoff in playback seconds (`NEG_INFINITY` when unheld/unconsumed).
     #[inline]
-    pub fn held_slides(&self) -> &[bool] {
-        &self.held_slides
+    pub fn slide_clip_times(&self) -> &[f64] {
+        &self.slide_clip_times
     }
 
     #[inline]
@@ -498,33 +498,29 @@ impl JudgeEngine {
         let mut any_hold = false;
         for (si, slide) in self.slide_states.iter().enumerate() {
             let slide_idx = si as u32;
-            let pre_start_auto_hold = slide.node_len > 0 && {
+            let pre_start_auto_hold = !slide.is_folded && slide.node_len > 0 && {
                 let first_nidx = self.slide_node_indices[slide.node_start];
-                self.note_states[first_nidx] == NoteState::Pending
+                matches!(
+                    chart.notes[first_nidx].kind,
+                    CompiledNoteKind::SlideNode { role: SlideNodeRole::Start, .. }
+                ) && self.note_states[first_nidx] == NoteState::Pending
                     && now_sec < chart.notes[first_nidx].real_seconds
             };
-            let mut is_held = false;
-            if pre_start_auto_hold {
+            let actively_held =
+                !pre_start_auto_hold && slide.bound_pointer.is_some() && !slide.is_finished() && !slide.is_folded;
+            let mut is_held = actively_held;
+            if pre_start_auto_hold || actively_held {
+                let mut emitted = false;
                 for band in chart.slide_bands(slide_idx) {
-                    if band.t0 != band.t1 && now_sec > band.min_time() && now_sec <= band.max_time() {
+                    let active = if pre_start_auto_hold {
+                        band.t0 != band.t1 && now_sec > band.min_time() && now_sec <= band.max_time()
+                    } else {
+                        band.t0 != band.t1 && band.covers_time(now_sec)
+                    };
+                    if active {
                         is_held = true;
                         if anchor.is_playing {
                             any_hold = true;
-                            self.snapshot.push_active_hold(ActiveHoldVisual {
-                                slide_index: slide_idx,
-                                lane: band.lane_at_time(now_sec),
-                                hold_among: band.hold_among,
-                            });
-                        }
-                    }
-                }
-            } else if slide.bound_pointer.is_some() && !slide.is_finished() && !slide.is_folded {
-                is_held = true;
-                if anchor.is_playing {
-                    any_hold = true;
-                    let mut emitted = false;
-                    for band in chart.slide_bands(slide_idx) {
-                        if band.t0 != band.t1 && band.covers_time(now_sec) {
                             emitted = true;
                             self.snapshot.push_active_hold(ActiveHoldVisual {
                                 slide_index: slide_idx,
@@ -533,23 +529,30 @@ impl JudgeEngine {
                             });
                         }
                     }
-                    if !emitted
-                        && let Some(nidx) = self.slide_next_note_index(si)
-                        && matches!(
-                            chart.notes[nidx].kind,
-                            CompiledNoteKind::SlideNode { role: SlideNodeRole::End, .. }
-                        )
-                        && now_sec > chart.notes[nidx].real_seconds
-                    {
-                        self.snapshot.push_active_hold(ActiveHoldVisual {
-                            slide_index: slide_idx,
-                            lane: chart.notes[nidx].lane,
-                            hold_among: false,
-                        });
-                    }
+                }
+                if actively_held && anchor.is_playing {
+                    any_hold = true;
+                }
+                if actively_held
+                    && anchor.is_playing
+                    && !emitted
+                    && let Some(nidx) = self.slide_next_note_index(si)
+                    && matches!(
+                        chart.notes[nidx].kind,
+                        CompiledNoteKind::SlideNode { role: SlideNodeRole::End, .. }
+                    )
+                    && now_sec > chart.notes[nidx].real_seconds
+                {
+                    self.snapshot.push_active_hold(ActiveHoldVisual {
+                        slide_index: slide_idx,
+                        lane: chart.notes[nidx].lane,
+                        hold_among: false,
+                    });
                 }
             }
-            self.held_slides[si] = is_held;
+            if is_held {
+                self.slide_clip_times[si] = self.slide_clip_times[si].max(now_sec);
+            }
         }
         self.snapshot.any_hold_active = any_hold;
         self.snapshot.combo = self.combo;
@@ -568,7 +571,7 @@ impl JudgeEngine {
         self.slide_states.clear();
         self.slide_node_indices.clear();
         self.finished_slides.clear();
-        self.held_slides.clear();
+        self.slide_clip_times.clear();
         self.touches.clear();
         self.expire_cursor = 0;
         self.active_playable_count = 0;
@@ -639,7 +642,7 @@ impl JudgeEngine {
 
         self.slide_states.reserve(num_slides);
         self.finished_slides.resize(num_slides, false);
-        self.held_slides.resize(num_slides, false);
+        self.slide_clip_times.resize(num_slides, f64::NEG_INFINITY);
         for (si, slide) in chart.slides.iter().enumerate() {
             let node_start = offsets[si];
             let node_len = counts[si];
@@ -1161,11 +1164,7 @@ impl JudgeEngine {
                 } else {
                     let is_straight_long =
                         self.slide_states.get(si).is_some_and(|s| s.is_straight_long);
-                    let late_sec = if is_folded || is_straight_long {
-                        windows.bad_ms * 0.001 * rate
-                    } else {
-                        windows.slide_late_ms * 0.001 * rate
-                    };
+                    let late_sec = slide_end_late_ms(windows, is_folded, is_straight_long) * 0.001 * rate;
                     let deadline = (note.real_seconds + late_sec)
                         .max(ev_time + FLICK_POST_DOWN_GRACE_SEC * rate);
                     self.note_states[cand.note_idx] = NoteState::FlickArmed {
@@ -1252,8 +1251,7 @@ impl JudgeEngine {
             } => {
                 let is_straight = self.slide_states[si].is_straight_long;
                 let dt_real_ms = (ev_time - note.real_seconds) / rate * 1000.0;
-                let win_start = if is_straight { -windows.bad_ms } else { 0.0 };
-                let win_end = if is_straight { windows.bad_ms } else { windows.slide_late_ms };
+                let (win_start, win_end) = slide_end_flick_window(windows, is_straight);
                 if dt_real_ms < win_start {
                     self.slide_states[si].end_flick_anchor = Some((ev.x_px, ev.y_px));
                 } else if dt_real_ms <= win_end {
@@ -1391,8 +1389,7 @@ impl JudgeEngine {
                 flick: true,
                 ..
             } => {
-                let win_start = if is_straight { -windows.bad_ms } else { 0.0 };
-                let win_end = if is_straight { windows.bad_ms } else { windows.slide_late_ms };
+                let (win_start, win_end) = slide_end_flick_window(windows, is_straight);
                 let (ax, ay) = self.slide_states[si]
                     .end_flick_anchor
                     .unwrap_or((ev.x_px, ev.y_px));
@@ -1668,17 +1665,12 @@ impl JudgeEngine {
                         role: SlideNodeRole::End,
                         slide_index,
                         ..
-                    } => {
-                        if self
-                            .slide_states
-                            .get(slide_index as usize)
-                            .is_some_and(|s| s.is_folded || s.is_straight_long)
-                        {
-                            windows.bad_ms
-                        } else {
-                            windows.slide_late_ms
-                        }
-                    }
+                    } => self
+                        .slide_states
+                        .get(slide_index as usize)
+                        .map_or(windows.slide_late_ms, |s| {
+                            slide_end_late_ms(windows, s.is_folded, s.is_straight_long)
+                        }),
                     _ => windows.bad_ms,
                 };
                 let expire_at = note.real_seconds + late_ms * 0.001 * rate;
@@ -1828,6 +1820,24 @@ fn is_better_candidate_tie_break(c: DownCandidate, best: DownCandidate) -> bool 
         c.real_seconds < best.real_seconds
     } else {
         c.note_idx < best.note_idx
+    }
+}
+
+#[inline]
+fn slide_end_late_ms(windows: JudgeWindows, is_folded: bool, is_straight_long: bool) -> f64 {
+    if is_folded || is_straight_long {
+        windows.bad_ms
+    } else {
+        windows.slide_late_ms
+    }
+}
+
+#[inline]
+fn slide_end_flick_window(windows: JudgeWindows, is_straight_long: bool) -> (f64, f64) {
+    if is_straight_long {
+        (-windows.bad_ms, windows.bad_ms)
+    } else {
+        (0.0, windows.slide_late_ms)
     }
 }
 

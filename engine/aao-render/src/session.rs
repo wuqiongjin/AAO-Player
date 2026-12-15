@@ -511,7 +511,7 @@ fn gameplay_thread_main(
                         now_sec,
                         now_v,
                         Some(judge.finished_slides()),
-                        Some(judge.held_slides()),
+                        Some(judge.slide_clip_times()),
                         &mut band_scratch,
                         &mut band_verts,
                     );
