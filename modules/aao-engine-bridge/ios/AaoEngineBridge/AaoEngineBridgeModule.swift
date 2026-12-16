@@ -192,7 +192,11 @@ public class AaoEngineBridgeModule: Module {
         switch type {
         case .began:
           self?.isInterrupted = true
+          _ = aao_audio_pause()
           aao_audio_ios_interruption(true, false)
+          DispatchQueue.main.async {
+            AaoLifecycleRouter.shared.activeView?.pauseForFocusLoss(reason: "audio_interruption")
+          }
         case .ended:
           self?.isInterrupted = false
           let optionsValue = userInfo[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0

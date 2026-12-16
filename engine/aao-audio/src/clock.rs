@@ -1,7 +1,7 @@
 //! Monotonic host clock, lock-free `ClockAnchor` seqlock, and synthetic fallback clock.
 
 use std::hint;
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering, fence};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering, fence};
 
 const FLAG_PLAYING: u8 = 1 << 0;
 const FLAG_HARDWARE_BACKED: u8 = 1 << 1;
@@ -187,6 +187,12 @@ pub struct ClockAnchorSlot {
     output_latency_bits: AtomicU64,
     user_offset_bits: AtomicU64,
     flags: AtomicU8,
+    /// Control-side lock-free pause freeze state, strictly disjoint from the RT audio
+    /// seqlock payload so `publish()` preserves its single-writer invariant.
+    pause_frozen: AtomicBool,
+    frozen_raw_time_bits: AtomicU64,
+    frozen_host_ns: AtomicU64,
+    min_valid_seq: AtomicU64,
 }
 
 impl ClockAnchorSlot {
@@ -199,6 +205,10 @@ impl ClockAnchorSlot {
             output_latency_bits: AtomicU64::new(0.0f64.to_bits()),
             user_offset_bits: AtomicU64::new(0.0f64.to_bits()),
             flags: AtomicU8::new(0),
+            pause_frozen: AtomicBool::new(false),
+            frozen_raw_time_bits: AtomicU64::new(0.0f64.to_bits()),
+            frozen_host_ns: AtomicU64::new(0),
+            min_valid_seq: AtomicU64::new(0),
         }
     }
 
@@ -234,9 +244,8 @@ impl ClockAnchorSlot {
         self.seq.store(s.wrapping_add(2), Ordering::Release);
     }
 
-    /// Reads a consistent [`ClockAnchor`] snapshot without blocking.
     #[inline]
-    pub fn read(&self) -> ClockAnchor {
+    fn read_seqlock(&self) -> (u64, ClockAnchor) {
         loop {
             let s1 = self.seq.load(Ordering::Acquire);
             if (s1 & 1) != 0 {
@@ -256,18 +265,100 @@ impl ClockAnchorSlot {
             fence(Ordering::Acquire);
             let s2 = self.seq.load(Ordering::Relaxed);
             if s1 == s2 {
-                return ClockAnchor::new(
-                    host_time_ns,
-                    raw_audio_time_sec,
-                    playback_rate,
-                    output_latency_sec,
-                    user_offset_sec,
-                    (flags & FLAG_PLAYING) != 0,
-                    (flags & FLAG_HARDWARE_BACKED) != 0,
+                return (
+                    s1,
+                    ClockAnchor::new(
+                        host_time_ns,
+                        raw_audio_time_sec,
+                        playback_rate,
+                        output_latency_sec,
+                        user_offset_sec,
+                        (flags & FLAG_PLAYING) != 0,
+                        (flags & FLAG_HARDWARE_BACKED) != 0,
+                    ),
                 );
             }
             hint::spin_loop();
         }
+    }
+
+    /// Immediately freezes the observed clock at `now_ns` without waiting for the RT audio
+    /// callback to drain `AudioCommand::Pause` (guards OS suspend / backgrounding).
+    /// Idempotent when already frozen.
+    pub fn freeze_paused(&self, now_ns: u64) {
+        if self.pause_frozen.load(Ordering::Acquire) {
+            return;
+        }
+        let current = self.read();
+        let frozen_raw = if current.is_playing && current.host_time_ns > 0 {
+            current.raw_audio_time_at_host_ns(now_ns)
+        } else {
+            current.raw_audio_time_sec
+        };
+        let safe_raw = if frozen_raw.is_finite() { frozen_raw } else { 0.0 };
+        self.frozen_raw_time_bits
+            .store(safe_raw.to_bits(), Ordering::Relaxed);
+        self.frozen_host_ns.store(now_ns, Ordering::Relaxed);
+        self.pause_frozen.store(true, Ordering::Release);
+    }
+
+    /// Freezes the observed clock at an explicit raw song time (e.g. `unload_bgm`).
+    pub fn freeze_paused_at(&self, raw_song_time_sec: f64, now_ns: u64) {
+        let safe_raw = if raw_song_time_sec.is_finite() {
+            raw_song_time_sec
+        } else {
+            0.0
+        };
+        self.frozen_raw_time_bits
+            .store(safe_raw.to_bits(), Ordering::Relaxed);
+        self.frozen_host_ns.store(now_ns, Ordering::Relaxed);
+        self.pause_frozen.store(true, Ordering::Release);
+    }
+
+    /// Updates the frozen raw song time when seeking while paused.
+    pub fn update_frozen_seek(&self, raw_song_time_sec: f64, now_ns: u64) {
+        if !raw_song_time_sec.is_finite() || !self.pause_frozen.load(Ordering::Acquire) {
+            return;
+        }
+        self.frozen_raw_time_bits
+            .store(raw_song_time_sec.to_bits(), Ordering::Relaxed);
+        self.frozen_host_ns.store(now_ns, Ordering::Relaxed);
+    }
+
+    /// Releases the pause freeze for `AudioCommand::Play`, latching `min_valid_seq` so readers
+    /// keep observing the frozen position until the RT audio callback publishes a fresh anchor
+    /// (preventing stale pre-suspend `is_playing = true` anchors from extrapolating forward).
+    pub fn unfreeze_for_play(&self) {
+        if !self.pause_frozen.load(Ordering::Acquire) {
+            return;
+        }
+        let s = self.seq.load(Ordering::Acquire);
+        let even_s = (s.saturating_add(1)) & !1;
+        self.min_valid_seq
+            .store(even_s.saturating_add(2), Ordering::Release);
+        self.pause_frozen.store(false, Ordering::Release);
+    }
+
+    /// Reads a consistent [`ClockAnchor`] snapshot without blocking.
+    #[inline]
+    pub fn read(&self) -> ClockAnchor {
+        let (seq, hw) = self.read_seqlock();
+        let frozen = self.pause_frozen.load(Ordering::Acquire);
+        let min_seq = self.min_valid_seq.load(Ordering::Acquire);
+        if frozen || seq < min_seq {
+            let raw = f64::from_bits(self.frozen_raw_time_bits.load(Ordering::Relaxed));
+            let host = self.frozen_host_ns.load(Ordering::Relaxed);
+            return ClockAnchor::new(
+                host,
+                raw,
+                hw.playback_rate,
+                hw.output_latency_sec,
+                hw.user_offset_sec,
+                false,
+                hw.hardware_backed,
+            );
+        }
+        hw
     }
 }
 

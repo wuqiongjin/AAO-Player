@@ -1,7 +1,9 @@
 package com.aao.player.engine
 
 import android.app.Activity
+import android.app.Application
 import android.content.Context
+import android.os.Bundle
 import android.content.ContextWrapper
 import android.graphics.Color
 import android.graphics.Rect
@@ -46,6 +48,8 @@ class AaoGameplayView(
   private var vsyncActive = false
   private var surfaceAttached = false
   private var powerSavingsDisabled = false
+  private var registeredApp: Application? = null
+  private var hostActivityCallbacks: Application.ActivityLifecycleCallbacks? = null
   private val rehideSystemBarsRunnable = Runnable {
     if (isAttachedToWindow) {
       setImmersiveSystemBars(hidden = true)
@@ -117,6 +121,7 @@ class AaoGameplayView(
       }
       onLifecycleEvent(mapOf("type" to type, "detail" to detail))
     }
+    installActivityLifecycleObserver()
     setImmersiveSystemBars(hidden = true)
     requestHighestDisplayRefreshRate()
     ViewCompat.requestApplyInsets(this)
@@ -132,10 +137,13 @@ class AaoGameplayView(
           requestSurfaceFrameRate(surface)
         }
       }
+    } else if (isAttachedToWindow) {
+      pauseForFocusLoss("window_focus_lost")
     }
   }
 
   override fun onDetachedFromWindow() {
+    teardownActivityLifecycleObserver()
     removeCallbacks(rehideSystemBarsRunnable)
     stopVsync()
     if (surfaceAttached) {
@@ -393,6 +401,40 @@ class AaoGameplayView(
       window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
       controller.show(WindowInsetsCompat.Type.systemBars())
     }
+  }
+
+  private fun pauseForFocusLoss(reason: String) {
+    AaoEngineNative.nativeAudioPause()
+    onLifecycleEvent(mapOf("type" to "backgroundPaused", "detail" to reason))
+  }
+
+  private fun installActivityLifecycleObserver() {
+    if (hostActivityCallbacks != null) return
+    val hostActivity = findActivity(context) ?: return
+    val app = hostActivity.application ?: return
+    val callbacks = object : Application.ActivityLifecycleCallbacks {
+      override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+      override fun onActivityStarted(activity: Activity) {}
+      override fun onActivityResumed(activity: Activity) {}
+      override fun onActivityPaused(activity: Activity) {
+        if (activity === hostActivity) {
+          pauseForFocusLoss("activity_paused")
+        }
+      }
+      override fun onActivityStopped(activity: Activity) {}
+      override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+      override fun onActivityDestroyed(activity: Activity) {}
+    }
+    app.registerActivityLifecycleCallbacks(callbacks)
+    registeredApp = app
+    hostActivityCallbacks = callbacks
+  }
+
+  private fun teardownActivityLifecycleObserver() {
+    val callbacks = hostActivityCallbacks ?: return
+    registeredApp?.unregisterActivityLifecycleCallbacks(callbacks)
+    registeredApp = null
+    hostActivityCallbacks = null
   }
 
   private fun findActivity(ctx: Context): Activity? {

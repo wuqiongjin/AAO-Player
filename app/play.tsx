@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BackHandler, Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { AppState, BackHandler, Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -78,6 +78,7 @@ export default function GameplayScreen() {
   const mountedRef = useRef(true);
   const allowExitRef = useRef(false);
   const menuOpenRef = useRef(false);
+  const loadingChartRef = useRef(true);
   const sessionResultRef = useRef<JudgeSessionResult | null>(null);
 
   useEffect(() => {
@@ -92,12 +93,14 @@ export default function GameplayScreen() {
     async (nextChartId: TestChartId, nextRuleProfile: RuleProfileCodeValue) => {
       const root = bundledRootRef.current;
       if (!root) {
+        loadingChartRef.current = false;
         setStatusMessage('未内置资源包：仅展示原生 120Hz 场地与多点触控反馈');
         return;
       }
       const spec = TEST_CHARTS[nextChartId];
       const chartPath = toNativeFilePath(`${root}/${spec.chartRel}`);
       const bgmPath = toNativeFilePath(`${root}/${spec.bgmRel}`);
+      loadingChartRef.current = true;
       setStatusMessage(`加载谱面 ${spec.label}…`);
 
       pauseBgm();
@@ -106,6 +109,7 @@ export default function GameplayScreen() {
       if (!mountedRef.current) return;
 
       if (!chartOk) {
+        loadingChartRef.current = false;
         setStatusMessage(`谱面加载失败（确认已运行 fetch-test-charts 并使用 npm run apk:assets 或 Debug 包）：${spec.chartRel}`);
         return;
       }
@@ -119,6 +123,13 @@ export default function GameplayScreen() {
         seekBgm(Math.max(0, startSec - 1.5), startSec);
       } else {
         seekBgm(0, 0);
+      }
+      loadingChartRef.current = false;
+      if (AppState.currentState !== 'active') {
+        pauseBgm();
+        menuOpenRef.current = true;
+        setMenuOpen(true);
+        return;
       }
       playBgm();
     },
@@ -163,6 +174,7 @@ export default function GameplayScreen() {
           await loadSelectedChart(initialChart, RuleProfileCode.Aao);
         }
       } catch (err) {
+        loadingChartRef.current = false;
         if (!cancelled) {
           setStatusMessage(err instanceof Error ? err.message : String(err));
         }
@@ -189,6 +201,25 @@ export default function GameplayScreen() {
     });
   }, []);
 
+  const handleBackgroundPause = useCallback((reason?: string) => {
+    if (
+      !mountedRef.current ||
+      allowExitRef.current ||
+      sessionResultRef.current !== null ||
+      loadingChartRef.current
+    ) {
+      return;
+    }
+    pauseBgm();
+    if (!menuOpenRef.current) {
+      menuOpenRef.current = true;
+      setMenuOpen(true);
+    }
+    if (reason) {
+      setLastEvent(`backgroundPaused: ${reason}`);
+    }
+  }, []);
+
   const handleLifecycleEvent = useCallback(
     (event: { nativeEvent: GameplayLifecycleEventPayload }) => {
       const { type, detail } = event.nativeEvent;
@@ -203,20 +234,25 @@ export default function GameplayScreen() {
         } else {
           setSessionResult(null);
         }
+        menuOpenRef.current = true;
         setMenuOpen(true);
+      } else if (type === 'backgroundPaused') {
+        handleBackgroundPause(detail || 'native');
       } else {
         setLastEvent(detail ? `${type}: ${detail}` : type);
       }
     },
-    [],
+    [handleBackgroundPause],
   );
 
   const handleOpenPause = useCallback(() => {
     pauseBgm();
+    menuOpenRef.current = true;
     setMenuOpen(true);
   }, []);
 
   const handleResume = useCallback(() => {
+    menuOpenRef.current = false;
     setMenuOpen(false);
     playBgm();
   }, []);
@@ -231,6 +267,7 @@ export default function GameplayScreen() {
 
   const handleRestart = useCallback(() => {
     setSessionResult(null);
+    menuOpenRef.current = false;
     setMenuOpen(false);
     seekToStartSeconds(config.startSeconds);
     playBgm();
@@ -262,6 +299,15 @@ export default function GameplayScreen() {
     () => allowExitRef.current || sessionResultRef.current !== null,
     [],
   );
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'background' || nextState === 'inactive') {
+        handleBackgroundPause(`app_state_${nextState}`);
+      }
+    });
+    return () => sub.remove();
+  }, [handleBackgroundPause]);
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -300,6 +346,7 @@ export default function GameplayScreen() {
     async (next: TestChartId) => {
       setSessionResult(null);
       setChartId(next);
+      menuOpenRef.current = false;
       setMenuOpen(false);
       await loadSelectedChart(next, ruleProfile);
     },

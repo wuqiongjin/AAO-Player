@@ -111,3 +111,62 @@ fn synthetic_clock_maintains_continuity_across_pause_resume_seek_and_rate() {
     let a4 = clk.snapshot_at(5_000_000_000); // +1.0s * 0.5x = +0.5s -> -1.0s
     assert!((a4.raw_audio_time_sec - (-1.0)).abs() < 1e-9);
 }
+
+
+#[test]
+fn clock_anchor_slot_freezes_immediately_on_pause_and_guards_resume_until_fresh_publish() {
+    let slot = ClockAnchorSlot::new();
+    // Simulate active hardware playback at host=1.0s, raw=10.0s, user_offset=0.05s.
+    slot.publish(ClockAnchor::new(
+        1_000_000_000,
+        10.0,
+        1.0,
+        0.010,
+        0.050,
+        true,
+        true,
+    ));
+
+    // Pause at host=1.2s (projected raw = 10.2s, song = 10.15s) WITHOUT any further hardware publish
+    // (simulates OS suspending iOS RemoteIO callback before AudioCommand::Pause is drained).
+    slot.freeze_paused(1_200_000_000);
+    let frozen = slot.read();
+    assert!(!frozen.is_playing);
+    assert!(frozen.hardware_backed);
+    assert!((frozen.raw_audio_time_sec - 10.2).abs() < 1e-9);
+    assert!((frozen.song_time_sec - 10.15).abs() < 1e-9);
+    // 30 seconds later in background: must remain frozen at 10.15s, no extrapolation.
+    assert!((frozen.song_time_at_host_ns(31_200_000_000) - 10.15).abs() < 1e-9);
+
+    // Idempotent second freeze must NOT overwrite the frozen timestamp.
+    slot.freeze_paused(31_200_000_000);
+    assert!((slot.read().song_time_sec - 10.15).abs() < 1e-9);
+
+    // Seek while paused updates frozen position immediately.
+    slot.update_frozen_seek(4.0, 31_300_000_000);
+    let sought = slot.read();
+    assert!(!sought.is_playing);
+    assert!((sought.raw_audio_time_sec - 4.0).abs() < 1e-9);
+    assert!((sought.song_time_sec - 3.95).abs() < 1e-9);
+
+    // Resume (unfreeze_for_play) BEFORE hardware callback publishes a fresh anchor:
+    // must NOT expose the stale pre-suspend is_playing=true anchor (which would extrapolate +30s!).
+    slot.unfreeze_for_play();
+    let transitional = slot.read();
+    assert!(!transitional.is_playing);
+    assert!((transitional.song_time_at_host_ns(31_400_000_000) - 3.95).abs() < 1e-9);
+
+    // Once RT audio callback drains Play and publishes a fresh anchor, normal playback resumes.
+    slot.publish(ClockAnchor::new(
+        31_405_000_000,
+        4.0,
+        1.0,
+        0.010,
+        0.050,
+        true,
+        true,
+    ));
+    let resumed = slot.read();
+    assert!(resumed.is_playing);
+    assert!((resumed.song_time_at_host_ns(31_505_000_000) - 4.05).abs() < 1e-9);
+}

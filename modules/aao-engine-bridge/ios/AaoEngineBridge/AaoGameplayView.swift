@@ -270,13 +270,23 @@ public final class AaoGameplayView: ExpoView {
     aao_render_notify_vsync()
   }
 
+  internal func pauseForFocusLoss(reason: String) {
+    _ = aao_audio_pause()
+    onLifecycleEvent([
+      "type": "backgroundPaused",
+      "detail": reason,
+    ])
+  }
+
   private func installAppLifecycleObservers() {
     backgroundObserver = NotificationCenter.default.addObserver(
       forName: UIApplication.willResignActiveNotification,
       object: nil,
       queue: .main
     ) { [weak self] _ in
-      self?.detachSurfaceSync()
+      guard let self, self.window != nil else { return }
+      self.pauseForFocusLoss(reason: "will_resign_active")
+      self.detachSurfaceSync()
     }
 
     foregroundObserver = NotificationCenter.default.addObserver(

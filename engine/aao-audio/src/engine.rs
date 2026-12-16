@@ -153,8 +153,10 @@ impl AudioEngine {
 
     /// Stops playback and promptly releases the active BGM PCM buffer.
     pub fn unload_bgm(&mut self) {
-        self.synthetic.pause(host_time_ns());
-        self.synthetic.seek(0.0, host_time_ns());
+        let now = host_time_ns();
+        self.synthetic.pause(now);
+        self.synthetic.seek(0.0, now);
+        self.anchor_slot.freeze_paused_at(0.0, now);
         self.send_cmd(AudioCommand::StopAndClearBgm);
         self.flush_commands_if_parked();
         if self.drain_reclaimed_buffers() == 0 && self.stream_info().hardware_backed {
@@ -221,16 +223,21 @@ impl AudioEngine {
 
     pub fn play(&mut self) {
         self.synthetic.play(host_time_ns());
+        self.anchor_slot.unfreeze_for_play();
         self.send_cmd(AudioCommand::Play);
     }
 
     pub fn pause(&mut self) {
-        self.synthetic.pause(host_time_ns());
+        let now = host_time_ns();
+        self.synthetic.pause(now);
+        self.anchor_slot.freeze_paused(now);
         self.send_cmd(AudioCommand::Pause);
     }
 
     pub fn seek(&mut self, song_time_sec: f64, bgm_gate_sec: Option<f64>) {
-        self.synthetic.seek(song_time_sec, host_time_ns());
+        let now = host_time_ns();
+        self.synthetic.seek(song_time_sec, now);
+        self.anchor_slot.update_frozen_seek(song_time_sec, now);
         self.send_cmd(AudioCommand::Seek {
             song_time_sec,
             bgm_gate_sec,
