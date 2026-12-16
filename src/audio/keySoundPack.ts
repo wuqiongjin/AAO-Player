@@ -11,7 +11,8 @@ export type KeySoundSampleSlot =
   | 'directional3'
   | 'miss'
   | 'great'
-  | 'good';
+  | 'good'
+  | 'stage';
 
 export const KEY_SOUND_SLOT_IDS: Record<KeySoundSampleSlot, number> = {
   tap: 0,
@@ -24,6 +25,7 @@ export const KEY_SOUND_SLOT_IDS: Record<KeySoundSampleSlot, number> = {
   miss: 7,
   great: 8,
   good: 9,
+  stage: 10,
 };
 
 /** 全部固定槽位数量（用于冒烟面板摘要）。 */
@@ -50,8 +52,8 @@ export interface KeySoundPackLoadResult {
   slideHoldLoop: 'loaded' | 'fallback' | 'placeholder' | 'error';
 }
 
-/** 必需采样（`miss`、`great`、`good` 与 `slideHoldLoop` 可选，缺失时静音）。 */
-const REQUIRED_SLOTS: readonly Exclude<KeySoundSampleSlot, 'miss' | 'great' | 'good'>[] = [
+/** 必需采样（`miss`、`great`、`good`、`stage` 与 `slideHoldLoop` 可选，缺失时静音）。 */
+const REQUIRED_SLOTS: readonly Exclude<KeySoundSampleSlot, 'miss' | 'great' | 'good' | 'stage'>[] = [
   'tap',
   'slide',
   'flick',
@@ -208,10 +210,11 @@ export async function loadKeySoundPack(
   for (const slot of REQUIRED_SLOTS) {
     await applySlot(loader, native, slot, result);
   }
-  // `miss` / `great` / `good` 为可选采样：票 13 loader 会先尝试激活包，再回退类别默认包；均缺失时静音。
+  // `miss` / `great` / `good` / `stage` 为可选采样：票 13 loader 会先尝试激活包，再回退类别默认包；均缺失时静音。
   await applySlot(loader, native, 'miss', result);
   await applySlot(loader, native, 'great', result);
   await applySlot(loader, native, 'good', result);
+  await applySlot(loader, native, 'stage', result);
   await applySlideHoldLoop(loader, native, result);
 
   return result;

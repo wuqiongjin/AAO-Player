@@ -73,7 +73,7 @@ fn slice1_presets_five_tiers_combo_life_fail_without_interrupt_keysounds_and_sco
     engine.load_chart(Some(Arc::clone(&chart)));
     let mut audio = Vec::new();
 
-    // Empty lane tap at t = 0.2s -> completely silent, no judge
+    // Empty lane tap at t = 0.2s -> Stage empty-tap SFX + transient visual, no judge (ADR-0002 §6 / Ticket 19)
     let a0 = anchor_at(0.2, 1.0);
     engine.step(
         &[make_touch(a0, 0.2, 1, TouchPhase::Down, lane_x(vp, 3.0), y)],
@@ -82,7 +82,11 @@ fn slice1_presets_five_tiers_combo_life_fail_without_interrupt_keysounds_and_sco
         vp,
         &mut audio,
     );
-    assert!(audio.is_empty(), "empty lane tap must be silent");
+    assert_eq!(audio.len(), 1, "empty lane tap must emit Stage key sound");
+    assert_eq!(audio[0].id, KeySoundId::Stage);
+    assert_eq!(engine.snapshot().empty_taps().count(), 1);
+    assert_eq!(engine.snapshot().empty_taps().next().unwrap().visual_lane, 3);
+    assert!(engine.snapshot().last_judge.is_none());
     assert_eq!(engine.snapshot().combo, 0);
 
     // Note 0 at 1.0s: hit at 1.048s (+48ms) -> PERFECT (Comfortable ±50ms), Tap sound, combo=1
@@ -1217,4 +1221,74 @@ fn issue18_slide_band_lifecycle_node_independence_no_midband_recatch_and_tick_ti
         &[true, true, true, true, false],
         "Tick1 timeout MISS hides [Start..Tick1] and [Tick1..Tick2], keeping [Tick2..End] alive"
     );
+}
+
+
+#[test]
+fn issue19_empty_lane_tap_stage_sfx_bounds_mirror_and_no_double_trigger() {
+    let parsed = parse_chart_json(
+        r#"[
+            {"type":"BPM","beat":0,"bpm":60},
+            {"type":"Single","beat":1,"lane":2}
+        ]"#,
+    )
+    .expect("parse chart");
+    let chart = Arc::new(compile_chart(&parsed, CompileOptions::default()));
+    let vp = viewport_1334();
+    let y = vp.surface_h * 0.78;
+
+    let mut engine = JudgeEngine::new(JudgeConfig::default());
+    engine.load_chart(Some(Arc::clone(&chart)));
+    let mut audio = Vec::new();
+
+    // 1. Out-of-bounds horizontal touches (`touch_lane < -0.5` or `>= 6.5`) and top HUD Y must be ignored.
+    let a0 = anchor_at(0.1, 1.0);
+    let mut vp_mirrored = vp;
+    vp_mirrored.mirror = true;
+    engine.step(
+        &[
+            make_touch(a0, 0.1, 1, TouchPhase::Down, lane_x(vp_mirrored, -0.6), y),
+            make_touch(a0, 0.1, 2, TouchPhase::Down, lane_x(vp_mirrored, 6.55), y),
+            make_touch(a0, 0.1, 3, TouchPhase::Down, lane_x(vp_mirrored, 3.0), vp_mirrored.valid_min_y() - 10.0),
+        ],
+        a0,
+        0.1,
+        vp_mirrored,
+        &mut audio,
+    );
+    assert!(audio.is_empty(), "out-of-bounds or HUD touches must not trigger empty-tap SFX");
+    assert_eq!(engine.snapshot().empty_taps().count(), 0);
+
+    // 2. Empty tap on physical visual lane 1 while mirrored: `visual_lane` must remain 1 (no double mirror).
+    let a1 = anchor_at(0.2, 1.0);
+    engine.step(
+        &[make_touch(a1, 0.2, 4, TouchPhase::Down, lane_x(vp_mirrored, 1.0), y)],
+        a1,
+        0.2,
+        vp_mirrored,
+        &mut audio,
+    );
+    assert_eq!(audio.len(), 1);
+    assert_eq!(audio[0].id, KeySoundId::Stage);
+    let taps: Vec<_> = engine.snapshot().empty_taps().collect();
+    assert_eq!(taps.len(), 1);
+    assert_eq!(taps[0].visual_lane, 1);
+
+    // 3. Pruned after retention window (`0.45s`).
+    let a2 = anchor_at(0.75, 1.0);
+    engine.step(&[], a2, 0.75, vp_mirrored, &mut audio);
+    assert_eq!(engine.snapshot().empty_taps().count(), 0);
+
+    // 4. Consumed note tap (chart lane 2 mirrored -> visual lane 4) must NOT also emit Stage SFX or EmptyTapEvent.
+    let a3 = anchor_at(1.0, 1.0);
+    engine.step(
+        &[make_touch(a3, 1.0, 5, TouchPhase::Down, lane_x(vp_mirrored, 4.0), y)],
+        a3,
+        1.0,
+        vp_mirrored,
+        &mut audio,
+    );
+    assert_eq!(audio.len(), 1, "consumed note tap must emit only the note key sound");
+    assert_eq!(audio[0].id, KeySoundId::Tap);
+    assert_eq!(engine.snapshot().empty_taps().count(), 0);
 }

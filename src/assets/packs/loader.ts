@@ -50,6 +50,7 @@ export type KeySoundSampleKind =
   | 'miss'
   | 'great'
   | 'good'
+  | 'stage'
   | 'slideHoldLoop';
 
 export interface PackLoaderOptions {

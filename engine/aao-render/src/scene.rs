@@ -15,6 +15,9 @@ use crate::geometry::{
     combo_pop_scale, ease_in_cubic, ease_out_cubic, is_visual_in_window,
 };
 
+/// Duration (seconds) of the judgement-line slot glow emitted on an empty-lane tap (Ticket 19).
+const EMPTY_TAP_SLOT_DURATION: f64 = 0.4;
+
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 pub struct SpriteVertex {
@@ -555,6 +558,20 @@ impl SceneFrame {
                     if (0..7).contains(&eff_lane) {
                         let a = SIM_LANE_FLASH_ALPHA * (1.0 - (age / SIM_LANE_FLASH_DURATION) as f32);
                         let slot = &mut lane_flash_alpha[eff_lane as usize];
+                        if a > *slot {
+                            *slot = a;
+                        }
+                    }
+                }
+            }
+            for ev in j.snapshot().empty_taps() {
+                let raw_age = now_sec - ev.tap_time;
+                if (-0.02..=SIM_LANE_FLASH_DURATION).contains(&raw_age) {
+                    let lane = ev.visual_lane as usize;
+                    if lane < 7 {
+                        let age = raw_age.max(0.0);
+                        let a = SIM_LANE_FLASH_ALPHA * (1.0 - (age / SIM_LANE_FLASH_DURATION) as f32);
+                        let slot = &mut lane_flash_alpha[lane];
                         if a > *slot {
                             *slot = a;
                         }
@@ -1182,6 +1199,33 @@ impl SceneFrame {
                 [fx.tint[0], fx.tint[1], fx.tint[2], ring_a],
                 p_mode,
             );
+        }
+
+        // Empty-lane tap judgement-line slot glow (`particles.png` tile(1, 0), 0.4s decay, Ticket 19).
+        if let Some(j) = judge {
+            for ev in j.snapshot().empty_taps() {
+                let raw_age = now_sec - ev.tap_time;
+                if !(-0.02..=EMPTY_TAP_SLOT_DURATION).contains(&raw_age) {
+                    continue;
+                }
+                let lane = ev.visual_lane as usize;
+                if lane >= 7 {
+                    continue;
+                }
+                let age = raw_age.max(0.0) as f32;
+                let p = (age / (EMPTY_TAP_SLOT_DURATION as f32)).clamp(0.0, 1.0);
+                let a = 1.0 - ease_in_cubic(p);
+                let cx = metrics.visual_lane_center_x(lane as f32, 1.0);
+                let cy = metrics.lane_height;
+                self.post_band.push_quad(
+                    p_slot,
+                    BlendKind::Additive,
+                    ScreenRect::new(cx - su * 0.5, cy - su * 0.5, su, su),
+                    p_uv(1, 0),
+                    [0.85, 0.94, 1.0, a],
+                    p_mode,
+                );
+            }
         }
 
         // Hold rings (`connectionRing` + counter-rotating `rotatingRing` pair: 1.0x and 0.75x).

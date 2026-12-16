@@ -12,7 +12,8 @@ pub use config::{
     SlideRuleMode, TimingBias,
 };
 pub use engine::{
-    ActiveHoldVisual, HIT_EFFECT_RETENTION_SEC, HitEffectEvent, JudgeAudioEvent, JudgeEngine,
+    ActiveHoldVisual, EMPTY_TAP_RETENTION_SEC, EmptyTapEvent, HIT_EFFECT_RETENTION_SEC,
+    HitEffectEvent, JudgeAudioEvent, JudgeEngine, MAX_SNAPSHOT_EMPTY_TAPS,
     JudgeRenderSnapshot, JudgeSessionResult, LastJudgeDisplay, MAX_SNAPSHOT_ACTIVE_HOLDS,
     MAX_SNAPSHOT_HIT_EFFECTS, key_sound_for_grade,
 };

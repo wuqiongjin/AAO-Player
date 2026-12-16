@@ -111,6 +111,7 @@ fn key_sound_files(dir: &Path) -> Vec<(KeySoundId, PathBuf)> {
             KeySoundId::Directional3,
             dir.join("shared/directional_fl_3.mp3"),
         ),
+        (KeySoundId::Stage, dir.join("game_button.mp3")),
     ]
 }
 
@@ -192,7 +193,7 @@ fn real_keysound_pack_decodes_resamples_and_mixes_all_slots() {
     let (mut tx, rx, reclaim_tx, _reclaim_rx) = create_mixer_channels(64, 32);
     let mut mixer = AudioMixer::new(48_000, rx, reclaim_tx, anchor);
     let loaded = push_key_sounds(&mut tx, &dir);
-    assert_eq!(loaded, 7, "all required key-sound samples must load");
+    assert_eq!(loaded, 8, "all 7 required + stage key-sound samples must load");
 
     // Miss is optional in real packs: triggering without a registered sample must stay silent
     // and never panic.

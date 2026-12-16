@@ -148,6 +148,7 @@ function writePack(
     'shared/directional_fl_3.mp3': true,
     'great.mp3': true,
     'good.mp3': true,
+    'game_button.mp3': true,
     'slide_hold_loop.mp3': true,
   };
   for (const [relative, present] of Object.entries({ ...defaultFiles, ...(options.files ?? {}) })) {
@@ -184,9 +185,9 @@ function createLoader(
 }
 
 describe('loadKeySoundPack（票 03 真实键音包消费）', () => {
-  it('装载 7 个必需采样，并把缺失的 miss / great / good / slideHoldLoop 显式清空为静音', async () => {
+  it('装载 7 个必需采样，并把缺失的 miss / great / good / stage / slideHoldLoop 显式清空为静音', async () => {
     const fs = new MemoryFileSystem();
-    writePack(fs, 'skin00', { omitSamples: ['miss', 'great', 'good', 'slideHoldLoop'] });
+    writePack(fs, 'skin00', { omitSamples: ['miss', 'great', 'good', 'stage', 'slideHoldLoop'] });
     const loader = createLoader(fs, 'skin00');
     const recorded = createNative();
 
@@ -202,14 +203,15 @@ describe('loadKeySoundPack（票 03 真实键音包消费）', () => {
       'directional2',
       'directional3',
     ]);
-    expect(result.placeholders).toEqual(['miss', 'great', 'good']);
+    expect(result.placeholders).toEqual(['miss', 'great', 'good', 'stage']);
     expect(result.slideHoldLoop).toBe('placeholder');
     expect(result.errors).toEqual([]);
 
-    // miss / great / good 槽位收到清空命令（空字符串），其余槽位拿到包内绝对路径。
+    // miss / great / good / stage 槽位收到清空命令（空字符串），其余槽位拿到包内绝对路径。
     expect(recorded.keyCalls).toContainEqual({ id: KEY_SOUND_SLOT_IDS.miss, path: '' });
     expect(recorded.keyCalls).toContainEqual({ id: KEY_SOUND_SLOT_IDS.great, path: '' });
     expect(recorded.keyCalls).toContainEqual({ id: KEY_SOUND_SLOT_IDS.good, path: '' });
+    expect(recorded.keyCalls).toContainEqual({ id: KEY_SOUND_SLOT_IDS.stage, path: '' });
     expect(recorded.keyCalls).toContainEqual({
       id: KEY_SOUND_SLOT_IDS.tap,
       path: '/bundled/keysound/skin00/perfect.mp3',
@@ -227,6 +229,7 @@ describe('loadKeySoundPack（票 03 真实键音包消费）', () => {
 
     expect(result.loaded).toContain('great');
     expect(result.loaded).toContain('good');
+    expect(result.loaded).toContain('stage');
     expect(result.placeholders).toEqual([]);
     expect(recorded.keyCalls).toContainEqual({
       id: KEY_SOUND_SLOT_IDS.great,
@@ -236,13 +239,17 @@ describe('loadKeySoundPack（票 03 真实键音包消费）', () => {
       id: KEY_SOUND_SLOT_IDS.good,
       path: '/bundled/keysound/skin00/good.mp3',
     });
+    expect(recorded.keyCalls).toContainEqual({
+      id: KEY_SOUND_SLOT_IDS.stage,
+      path: '/bundled/keysound/skin00/game_button.mp3',
+    });
     expect(result.slideHoldLoop).toBe('loaded');
     expect(recorded.loopCalls).toEqual(['/bundled/keysound/skin00/slide_hold_loop.mp3']);
   });
 
-  it('miss / great / good 缺失时回退类别默认包，并标记 fromFallback', async () => {
+  it('miss / great / good / stage 缺失时回退类别默认包，并标记 fromFallback', async () => {
     const fs = new MemoryFileSystem();
-    writePack(fs, 'skin00', { omitSamples: ['miss', 'great', 'good', 'slideHoldLoop'] });
+    writePack(fs, 'skin00', { omitSamples: ['miss', 'great', 'good', 'stage', 'slideHoldLoop'] });
     writePack(fs, 'original', {});
     fs.addFile('/bundled/keysound/original/miss.mp3');
     const loader = createLoader(fs, 'skin00', 'original');
@@ -253,7 +260,8 @@ describe('loadKeySoundPack（票 03 真实键音包消费）', () => {
     expect(result.loaded).toContain('miss');
     expect(result.loaded).toContain('great');
     expect(result.loaded).toContain('good');
-    expect(result.fallback).toEqual(['miss', 'great', 'good']);
+    expect(result.loaded).toContain('stage');
+    expect(result.fallback).toEqual(['miss', 'great', 'good', 'stage']);
     expect(recorded.keyCalls).toContainEqual({
       id: KEY_SOUND_SLOT_IDS.miss,
       path: '/bundled/keysound/original/miss.mp3',

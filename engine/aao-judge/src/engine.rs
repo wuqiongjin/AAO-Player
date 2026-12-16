@@ -21,8 +21,12 @@ use crate::touch::{ActiveTouchTracker, TouchEvent, TouchPhase};
 pub const MAX_SNAPSHOT_HIT_EFFECTS: usize = 48;
 /// Maximum simultaneous held slide visuals retained in `JudgeRenderSnapshot`.
 pub const MAX_SNAPSHOT_ACTIVE_HOLDS: usize = 32;
+/// Maximum empty-lane tap feedback events retained in `JudgeRenderSnapshot`.
+pub const MAX_SNAPSHOT_EMPTY_TAPS: usize = 32;
 /// Duration (seconds) a hit burst event remains in `JudgeRenderSnapshot`.
 pub const HIT_EFFECT_RETENTION_SEC: f64 = 0.65;
+/// Duration (seconds) an empty-lane tap feedback event remains in `JudgeRenderSnapshot`.
+pub const EMPTY_TAP_RETENTION_SEC: f64 = 0.45;
 
 /// One key-sound trigger emitted by `JudgeEngine::step` (consumed by `aao-audio`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -39,6 +43,14 @@ pub struct HitEffectEvent {
     pub kind: CompiledNoteKind,
     pub hit_time: f64,
     pub grade: JudgeGrade,
+}
+
+/// One recent unconsumed empty-lane tap retained for `aao-render` (Ticket 19: 0.2s lane flash + 0.4s slot glow).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EmptyTapEvent {
+    /// Physical visual lane index (`0..=6`, already in screen space; must not be mirrored again).
+    pub visual_lane: u8,
+    pub tap_time: f64,
 }
 
 /// One actively held slide cap/ring visual retained for `aao-render` (Ticket 16 dual rotating rings).
@@ -74,6 +86,8 @@ pub struct JudgeRenderSnapshot {
     hit_effect_len: usize,
     active_holds: [Option<ActiveHoldVisual>; MAX_SNAPSHOT_ACTIVE_HOLDS],
     active_hold_len: usize,
+    empty_taps: [Option<EmptyTapEvent>; MAX_SNAPSHOT_EMPTY_TAPS],
+    empty_tap_len: usize,
 }
 
 impl Default for JudgeRenderSnapshot {
@@ -98,6 +112,8 @@ impl JudgeRenderSnapshot {
             hit_effect_len: 0,
             active_holds: [None; MAX_SNAPSHOT_ACTIVE_HOLDS],
             active_hold_len: 0,
+            empty_taps: [None; MAX_SNAPSHOT_EMPTY_TAPS],
+            empty_tap_len: 0,
         }
     }
 
@@ -107,6 +123,10 @@ impl JudgeRenderSnapshot {
 
     pub fn active_holds(&self) -> impl Iterator<Item = ActiveHoldVisual> + '_ {
         self.active_holds[..self.active_hold_len].iter().filter_map(|e| *e)
+    }
+
+    pub fn empty_taps(&self) -> impl Iterator<Item = EmptyTapEvent> + '_ {
+        self.empty_taps[..self.empty_tap_len].iter().filter_map(|e| *e)
     }
 
     fn push_hit_effect(&mut self, ev: HitEffectEvent) {
@@ -134,6 +154,33 @@ impl JudgeRenderSnapshot {
             *slot = None;
         }
         self.hit_effect_len = write;
+    }
+
+    fn push_empty_tap(&mut self, ev: EmptyTapEvent) {
+        if self.empty_tap_len < MAX_SNAPSHOT_EMPTY_TAPS {
+            self.empty_taps[self.empty_tap_len] = Some(ev);
+            self.empty_tap_len += 1;
+        } else {
+            self.empty_taps.copy_within(1.., 0);
+            self.empty_taps[MAX_SNAPSHOT_EMPTY_TAPS - 1] = Some(ev);
+        }
+    }
+
+    fn prune_empty_taps(&mut self, now_sec: f64) {
+        let mut write = 0usize;
+        for read in 0..self.empty_tap_len {
+            if let Some(ev) = self.empty_taps[read] {
+                let age = now_sec - ev.tap_time;
+                if (-0.05..=EMPTY_TAP_RETENTION_SEC).contains(&age) {
+                    self.empty_taps[write] = Some(ev);
+                    write += 1;
+                }
+            }
+        }
+        for slot in &mut self.empty_taps[write..self.empty_tap_len] {
+            *slot = None;
+        }
+        self.empty_tap_len = write;
     }
 
     fn clear_active_holds(&mut self) {
@@ -503,6 +550,7 @@ impl JudgeEngine {
         }
 
         self.snapshot.prune_hit_effects(now_sec);
+        self.snapshot.prune_empty_taps(now_sec);
         self.snapshot.clear_active_holds();
         let mut any_hold = false;
         for (si, slide) in self.slide_states.iter().enumerate() {
@@ -979,6 +1027,21 @@ impl JudgeEngine {
         if cand_len > 0 {
             let chosen = self.select_best_candidate(&cands[..cand_len], rate);
             self.execute_down_candidate(chart, chosen, ev, ev_time, rate, windows, out_audio);
+        } else {
+            // Unconsumed fresh touch inside the 7-lane hitbox (`[-0.5, 6.5)`): emit one-shot
+            // empty-lane stage SFX + transient visual feedback (ADR-0002 §6 / Ticket 19).
+            let touch_lane = viewport.touch_lane(ev.x_px);
+            if touch_lane.is_finite() && (-0.5..6.5).contains(&touch_lane) {
+                let visual_lane = (touch_lane + 0.5).floor().clamp(0.0, 6.0) as u8;
+                self.snapshot.push_empty_tap(EmptyTapEvent {
+                    visual_lane,
+                    tap_time: ev_time,
+                });
+                out_audio.push(JudgeAudioEvent {
+                    id: KeySoundId::Stage,
+                    gain: 1.0,
+                });
+            }
         }
     }
 

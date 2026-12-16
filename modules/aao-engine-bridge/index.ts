@@ -19,6 +19,7 @@ export const AudioKeySoundId = {
   Miss: 7,
   Great: 8,
   Good: 9,
+  Stage: 10,
 } as const;
 
 export type AudioKeySoundIdValue = (typeof AudioKeySoundId)[keyof typeof AudioKeySoundId];

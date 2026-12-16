@@ -434,3 +434,58 @@ fn prepare_seamless_hold_loop_strips_silence_and_crossfades_wrap() {
         );
     }
 }
+
+
+#[test]
+fn mixer_stage_key_sound_plays_when_loaded_and_is_silent_when_empty_or_muted() {
+    let peak = |samples: &[f32]| samples.iter().fold(0.0f32, |m, &s| m.max(s.abs()));
+    let anchor = Arc::new(ClockAnchorSlot::new());
+    let (mut tx, rx, reclaim_tx, _reclaim_rx) = create_mixer_channels(64, 16);
+    let mut mixer = AudioMixer::new(48_000, rx, reclaim_tx, anchor);
+
+    // 1. Unloaded Stage slot must remain completely silent.
+    tx.push(AudioCommand::TriggerKeySound {
+        id: KeySoundId::Stage,
+        gain: 1.0,
+    })
+    .unwrap();
+    let mut out = vec![0.0f32; 2048 * 2];
+    mixer.render(&mut out, 1_000_000, 0.0);
+    assert_eq!(peak(&out), 0.0, "missing Stage sample must stay silent");
+
+    // 2. Loaded Stage slot produces audible output.
+    let buf = Arc::new(AudioBuffer::from_stereo_interleaved(vec![0.4; 4096 * 2], 48_000));
+    tx.push(AudioCommand::SwapKeySound {
+        id: KeySoundId::Stage,
+        buffer: Some(buf),
+    })
+    .unwrap();
+    tx.push(AudioCommand::TriggerKeySound {
+        id: KeySoundId::Stage,
+        gain: 1.0,
+    })
+    .unwrap();
+    mixer.render(&mut out, 2_000_000, 0.0);
+    assert!(peak(&out) > 0.1, "loaded Stage sample must be audible");
+
+    // 3. Disabling key sounds mutes Stage SFX.
+    tx.push(AudioCommand::SetKeySoundEnabled(false)).unwrap();
+    tx.push(AudioCommand::TriggerKeySound {
+        id: KeySoundId::Stage,
+        gain: 1.0,
+    })
+    .unwrap();
+    mixer.render(&mut out, 3_000_000, 0.0);
+    assert_eq!(peak(&out), 0.0, "Stage SFX must mute when key sounds are disabled");
+
+    // 4. Re-enabling key sounds with SE volume = 0 stays silent.
+    tx.push(AudioCommand::SetKeySoundEnabled(true)).unwrap();
+    tx.push(AudioCommand::SetSeVolume(0.0)).unwrap();
+    tx.push(AudioCommand::TriggerKeySound {
+        id: KeySoundId::Stage,
+        gain: 1.0,
+    })
+    .unwrap();
+    mixer.render(&mut out, 4_000_000, 0.0);
+    assert_eq!(peak(&out), 0.0, "Stage SFX must mute when se_volume is 0");
+}

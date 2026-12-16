@@ -411,10 +411,11 @@ async function keysoundPacks(keySoundModule) {
     if (set.samples.miss?.src) {
       samples.miss = copySampleAndGetPath(set.samples.miss.src);
     }
-    // 上游注册表暂未声明 great / good / slideHoldLoop；官方 tapseskin 里有对应文件时直接补齐。
+    // 上游注册表暂未声明 great / good / stage / slideHoldLoop；官方 tapseskin 里有对应文件时直接补齐。
     for (const [key, fileName] of [
       ['great', 'great.mp3'],
       ['good', 'good.mp3'],
+      ['stage', 'game_button.mp3'],
     ]) {
       const sourceAbs = path.join(KEYSOUND_ROOT, entry.id, fileName);
       if (fs.existsSync(sourceAbs)) {
@@ -480,6 +481,7 @@ function manifestFiles(manifest) {
         ...(manifest.samples.miss ? [manifest.samples.miss] : []),
         ...(manifest.samples.great ? [manifest.samples.great] : []),
         ...(manifest.samples.good ? [manifest.samples.good] : []),
+        ...(manifest.samples.stage ? [manifest.samples.stage] : []),
         ...(manifest.samples.slideHoldLoop ? [manifest.samples.slideHoldLoop] : []),
       ];
   }

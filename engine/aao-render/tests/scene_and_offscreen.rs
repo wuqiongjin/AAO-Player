@@ -486,3 +486,147 @@ fn active_touches_do_not_emit_debug_lane_glow_or_touch_circles() {
         "active touches must not emit debug playline/fingertip circles"
     );
 }
+
+
+#[test]
+fn issue19_empty_lane_tap_emits_transient_lane_flash_and_slot_glow_then_decays() {
+    let parsed = parse_chart_json(
+        r#"[
+            {"type":"BPM","beat":0,"bpm":120},
+            {"type":"Single","beat":20,"lane":0}
+        ]"#,
+    )
+    .expect("parse chart");
+    let chart = std::sync::Arc::new(compile_chart(&parsed, CompileOptions::default()));
+
+    let cfg = RenderConfig { auto_play: false, ..RenderConfig::default() };
+    let metrics = FieldMetrics::compute(2400, 1080, cfg);
+    let packs = VisualPackBundle::default();
+    let mut dims = TextureDimensions::default();
+    dims.loaded[TextureSlot::Procedural as usize] = true;
+    dims.loaded[TextureSlot::Particles as usize] = true;
+    let insets = SafeInsetsPx::default();
+
+    let vp = aao_judge::JudgeViewport {
+        surface_w: metrics.surface_w,
+        surface_h: metrics.surface_h,
+        center_x: metrics.center_x,
+        lane_width: metrics.lane_width,
+        hud_bottom_y: 0.0,
+        mirror: cfg.mirror,
+    };
+
+    let mut judge = aao_judge::JudgeEngine::new(aao_judge::JudgeConfig::default());
+    judge.load_chart(Some(std::sync::Arc::clone(&chart)));
+    let mut audio = Vec::new();
+    let mut touches = ActiveTouchTracker::new();
+
+    // Baseline frame before any tap.
+    let mut scene_base = SceneFrame::new();
+    scene_base.build_with_judge(
+        Some(&chart),
+        &packs,
+        &dims,
+        &metrics,
+        cfg,
+        insets,
+        &touches,
+        FrameTelemetry { fps: 120.0, now_sec: 1.0, is_playing: true, ..Default::default() },
+        Some(&judge),
+    );
+    let base_pre = scene_base.pre_band.vertices.len();
+    let base_post = scene_base.post_band.vertices.len();
+
+    // Empty-lane tap on visual lane 2 at t = 1.0s (finger stays held down!).
+    let down = TouchEvent {
+        pointer_id: 7,
+        phase: TouchPhase::Down,
+        x_px: metrics.visual_lane_center_x(2.0, 1.0),
+        y_px: metrics.lane_height,
+        host_time_ns: 1_000_000_000,
+        is_historical: false,
+    };
+    touches.apply(down);
+    let anchor = aao_audio::ClockAnchor::new(1_000_000_000, 1.0, 1.0, 0.0, 0.0, true, false);
+    judge.step(&[down], anchor, 1.0, vp, &mut audio);
+
+    // At t = 1.05s: both 0.2s lane flash (pre_band) and 0.4s slot glow (post_band) are active.
+    let mut scene_005 = SceneFrame::new();
+    scene_005.build_with_judge(
+        Some(&chart),
+        &packs,
+        &dims,
+        &metrics,
+        cfg,
+        insets,
+        &touches,
+        FrameTelemetry { fps: 120.0, now_sec: 1.05, is_playing: true, ..Default::default() },
+        Some(&judge),
+    );
+    assert_eq!(scene_005.pre_band.vertices.len(), base_pre + 6, "empty tap must emit 1 lane-flash quad");
+    assert_eq!(scene_005.post_band.vertices.len(), base_post + 6, "empty tap must emit 1 slot-glow quad");
+    let single_tap_draws = scene_005.draw_call_count(false);
+    assert!(single_tap_draws <= 24);
+
+    // Adding a second empty tap on another lane must batch into the exact same draw calls (O(1)).
+    let down2 = TouchEvent {
+        pointer_id: 8,
+        phase: TouchPhase::Down,
+        x_px: metrics.visual_lane_center_x(4.0, 1.0),
+        y_px: metrics.lane_height,
+        host_time_ns: 1_000_000_000,
+        is_historical: false,
+    };
+    judge.step(&[down2], anchor, 1.0, vp, &mut audio);
+    let mut scene_two_taps = SceneFrame::new();
+    scene_two_taps.build_with_judge(
+        Some(&chart),
+        &packs,
+        &dims,
+        &metrics,
+        cfg,
+        insets,
+        &touches,
+        FrameTelemetry { fps: 120.0, now_sec: 1.05, is_playing: true, ..Default::default() },
+        Some(&judge),
+    );
+    assert_eq!(scene_two_taps.pre_band.vertices.len(), base_pre + 12);
+    assert_eq!(scene_two_taps.post_band.vertices.len(), base_post + 12);
+    assert_eq!(
+        scene_two_taps.draw_call_count(false),
+        single_tap_draws,
+        "multiple empty taps must not add extra draw calls"
+    );
+
+    // At t = 1.25s: 0.2s lane flash has decayed away, 0.4s slot glow is still visible.
+    let mut scene_025 = SceneFrame::new();
+    scene_025.build_with_judge(
+        Some(&chart),
+        &packs,
+        &dims,
+        &metrics,
+        cfg,
+        insets,
+        &touches,
+        FrameTelemetry { fps: 120.0, now_sec: 1.25, is_playing: true, ..Default::default() },
+        Some(&judge),
+    );
+    assert_eq!(scene_025.pre_band.vertices.len(), base_pre, "0.2s lane flash must decay even while held");
+    assert_eq!(scene_025.post_band.vertices.len(), base_post + 12, "0.4s slot glows must still be active at 0.25s");
+
+    // At t = 1.45s: both lane flash and slot glow have decayed to zero while finger is still held.
+    let mut scene_045 = SceneFrame::new();
+    scene_045.build_with_judge(
+        Some(&chart),
+        &packs,
+        &dims,
+        &metrics,
+        cfg,
+        insets,
+        &touches,
+        FrameTelemetry { fps: 120.0, now_sec: 1.45, is_playing: true, ..Default::default() },
+        Some(&judge),
+    );
+    assert_eq!(scene_045.pre_band.vertices.len(), base_pre);
+    assert_eq!(scene_045.post_band.vertices.len(), base_post);
+}

@@ -26,6 +26,7 @@ jest.mock('aao-engine-bridge', () => ({
     Miss: 7,
     Great: 8,
     Good: 9,
+    Stage: 10,
   },
   getEngineVersion: jest.fn(),
   startAudio: jest.fn(),

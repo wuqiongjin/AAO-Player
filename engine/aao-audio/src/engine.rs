@@ -205,6 +205,10 @@ impl AudioEngine {
     pub fn load_default_synth_key_sounds(&mut self) {
         let sr = self.output_sample_rate();
         for id in KeySoundId::ALL {
+            // Ticket 19 Q2: Stage empty-tap SFX must stay silent when no real sample is loaded.
+            if id == KeySoundId::Stage {
+                continue;
+            }
             let buf = synthesize_default_key_sound(sr, id);
             self.send_cmd(AudioCommand::SwapKeySound {
                 id,

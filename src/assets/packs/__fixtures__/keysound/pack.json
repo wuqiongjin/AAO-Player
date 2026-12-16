@@ -16,6 +16,7 @@
     "miss": "miss.mp3",
     "great": "great.mp3",
     "good": "good.mp3",
+    "stage": "game_button.mp3",
     "slideHoldLoop": "slide_hold_loop.mp3"
   }
 }

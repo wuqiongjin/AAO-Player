@@ -131,16 +131,28 @@ describe('pack.json v1 校验器', () => {
     expectInvalid(rankMissing, 'rankLetters.files.ss');
   });
 
-  it('keysound 必需采样缺失拒绝，miss / great / good / slideHoldLoop 可选', () => {
+  it('keysound 必需采样缺失拒绝，miss / great / good / stage / slideHoldLoop 可选', () => {
     const missingDirectional = loadFixture('keysound');
     delete ((missingDirectional.samples as Record<string, unknown>).directional as Record<string, unknown>)['3'];
     expectInvalid(missingDirectional, 'samples.directional.3');
+
+    const withStage = loadFixture('keysound');
+    const validStage = validatePackManifest(withStage);
+    expect(validStage.ok).toBe(true);
+    if (validStage.ok && validStage.manifest.category === 'keysound') {
+      expect(validStage.manifest.samples.stage).toBe('game_button.mp3');
+    }
+
+    const badStage = loadFixture('keysound');
+    (badStage.samples as Record<string, unknown>).stage = '../escape.mp3';
+    expectInvalid(badStage, 'samples.stage');
 
     const optional = loadFixture('keysound');
     const samples = optional.samples as Record<string, unknown>;
     delete samples.miss;
     delete samples.great;
     delete samples.good;
+    delete samples.stage;
     delete samples.slideHoldLoop;
     expect(validatePackManifest(optional).ok).toBe(true);
   });
