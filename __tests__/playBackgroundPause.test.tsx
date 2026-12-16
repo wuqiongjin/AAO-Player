@@ -36,6 +36,21 @@ jest.mock('aao-engine-bridge', () => ({
     capturedOnLifecycleEvent = props.onLifecycleEvent;
     return null;
   },
+  AudioKeySoundId: {
+    Tap: 0,
+    Flick: 1,
+    Skill: 2,
+    Slide: 3,
+    Directional1: 4,
+    Directional2: 5,
+    Directional3: 6,
+    Miss: 7,
+    Great: 8,
+    Good: 9,
+    Stage: 10,
+    Countdown: 11,
+    CountdownFinal: 12,
+  },
   DEFAULT_RENDER_CONFIG: {
     noteSpeed: 9.5,
     noteSize: 1.0,
@@ -65,6 +80,7 @@ jest.mock('aao-engine-bridge', () => ({
   startAudio: jest.fn().mockReturnValue(true),
   startRenderSession: jest.fn().mockReturnValue(true),
   stopRenderSession: jest.fn(),
+  triggerKeySound: jest.fn().mockReturnValue(true),
   unloadBgm: jest.fn(),
   updateRenderConfig: jest.fn(),
 }));
@@ -121,9 +137,20 @@ describe('Gameplay background / focus-loss auto-pause (Issue 20)', () => {
     expect(playBgm).not.toHaveBeenCalled();
     expect(screen.getByText('继续播放')).toBeTruthy();
 
-    // User manually tapping "继续播放" resumes playback.
-    await fireEvent.press(screen.getByText('继续播放'));
-    expect(playBgm).toHaveBeenCalledTimes(1);
+    // User manually tapping "继续播放" starts 3-2-1 countdown and resumes playback at zero.
+    jest.useFakeTimers();
+    try {
+      await fireEvent.press(screen.getByText('继续播放'));
+      expect(screen.getByTestId('resume-countdown-overlay')).toBeTruthy();
+      expect(playBgm).not.toHaveBeenCalled();
+
+      await act(async () => {
+        jest.advanceTimersByTime(1500);
+      });
+      expect(playBgm).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('pauses and opens pause modal on AppState background/inactive fallback', async () => {

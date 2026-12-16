@@ -212,8 +212,48 @@ pub fn synthesize_metronome_tick(sample_rate: u32, accent: bool) -> Arc<AudioBuf
     Arc::new(AudioBuffer::from_stereo_interleaved(samples, sr))
 }
 
+/// Synthesizes a clean, musical UI countdown chime for resume 3-2-1:
+/// `final_beat = false` -> G5 (784 Hz) for beats 3 & 2;
+/// `final_beat = true`  -> C6 (1046.5 Hz) for beat 1 ("go next!").
+/// Distinct from in-game note tap sounds and zero copyright risk.
+pub fn synthesize_countdown_tick(sample_rate: u32, final_beat: bool) -> Arc<AudioBuffer> {
+    let sr = sample_rate.max(8_000);
+    let duration_sec = 0.115;
+    let frames = ((f64::from(sr) * duration_sec).round() as usize).max(64);
+    let f0 = if final_beat { 1046.50 } else { 783.99 };
+    let f2 = f0 * 2.0; // Octave shimmer
+    let f3 = f0 * 3.0; // Brief crisp transient
+
+    let mut samples = Vec::with_capacity(frames * 2);
+    for i in 0..frames {
+        let t = i as f64 / f64::from(sr);
+        let attack = (t / 0.0025).min(1.0);
+        let env1 = (-28.0 * t).exp();
+        let env2 = (-64.0 * t).exp();
+        let env3 = (-140.0 * t).exp();
+        let tail_fade = if t > duration_sec - 0.010 {
+            ((duration_sec - t) / 0.010).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let body =
+            (TAU * f0 * t).sin() * env1 + 0.24 * (TAU * f2 * t).sin() * env2 + 0.08 * (TAU * f3 * t).sin() * env3;
+        let v = (0.56 * attack * tail_fade * body).clamp(-1.0, 1.0) as f32;
+        samples.push(v);
+        samples.push(v);
+    }
+
+    Arc::new(AudioBuffer::from_stereo_interleaved(samples, sr))
+}
+
 /// Synthesizes a clean zero-copyright default key sound for smoke testing and fallback use.
 pub fn synthesize_default_key_sound(sample_rate: u32, id: KeySoundId) -> Arc<AudioBuffer> {
+    if id == KeySoundId::Countdown {
+        return synthesize_countdown_tick(sample_rate, false);
+    }
+    if id == KeySoundId::CountdownFinal {
+        return synthesize_countdown_tick(sample_rate, true);
+    }
     let sr = sample_rate.max(8_000);
     let (duration_sec, f_start, f_end, decay, amp, noise_mix) = match id {
         KeySoundId::Tap => (0.045, 920.0, 420.0, 88.0, 0.65, 0.22),
@@ -227,6 +267,7 @@ pub fn synthesize_default_key_sound(sample_rate: u32, id: KeySoundId) -> Arc<Aud
         KeySoundId::Great => (0.055, 1020.0, 480.0, 70.0, 0.62, 0.21),
         KeySoundId::Good => (0.060, 760.0, 340.0, 90.0, 0.46, 0.18),
         KeySoundId::Stage => (0.030, 520.0, 260.0, 120.0, 0.28, 0.14),
+        KeySoundId::Countdown | KeySoundId::CountdownFinal => unreachable!(),
     };
 
     let frames = ((f64::from(sr) * duration_sec).round() as usize).max(64);

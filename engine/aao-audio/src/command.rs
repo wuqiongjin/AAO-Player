@@ -19,10 +19,12 @@ pub enum KeySoundId {
     Great = 8,
     Good = 9,
     Stage = 10,
+    Countdown = 11,
+    CountdownFinal = 12,
 }
 
 impl KeySoundId {
-    pub const COUNT: usize = 11;
+    pub const COUNT: usize = 13;
 
     pub const ALL: [KeySoundId; Self::COUNT] = [
         KeySoundId::Tap,
@@ -36,6 +38,8 @@ impl KeySoundId {
         KeySoundId::Great,
         KeySoundId::Good,
         KeySoundId::Stage,
+        KeySoundId::Countdown,
+        KeySoundId::CountdownFinal,
     ];
 
     #[inline]
@@ -57,6 +61,8 @@ impl KeySoundId {
             8 => Some(Self::Great),
             9 => Some(Self::Good),
             10 => Some(Self::Stage),
+            11 => Some(Self::Countdown),
+            12 => Some(Self::CountdownFinal),
             _ => None,
         }
     }

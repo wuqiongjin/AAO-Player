@@ -13,7 +13,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::clock::{ClockAnchor, ClockAnchorSlot};
 use crate::command::{AudioCommand, KeySoundId, PlaybackRateMode};
-use crate::pcm::{AudioBuffer, synthesize_metronome_tick};
+use crate::pcm::{AudioBuffer, synthesize_countdown_tick, synthesize_metronome_tick};
 
 /// Maximum simultaneous one-shot voices mixed without heap allocation.
 pub const MAX_VOICES: usize = 32;
@@ -216,6 +216,10 @@ impl AudioMixer {
         anchor_slot: Arc<ClockAnchorSlot>,
     ) -> Self {
         let sr = output_sample_rate.max(8_000);
+        let mut key_sounds = [const { None }; KeySoundId::COUNT];
+        key_sounds[KeySoundId::Countdown.as_index()] = Some(synthesize_countdown_tick(sr, false));
+        key_sounds[KeySoundId::CountdownFinal.as_index()] =
+            Some(synthesize_countdown_tick(sr, true));
         Self {
             output_sample_rate: sr,
             cmd_rx,
@@ -223,7 +227,7 @@ impl AudioMixer {
             reclaim_stash: [const { None }; RECLAIM_STASH_LEN],
             anchor_slot,
             bgm: None,
-            key_sounds: [const { None }; KeySoundId::COUNT],
+            key_sounds,
             slide_hold_loop: None,
             metronome_tick: synthesize_metronome_tick(sr, false),
             metronome_accent: synthesize_metronome_tick(sr, true),
@@ -403,9 +407,13 @@ impl AudioMixer {
 
             let step = f64::from(buf.sample_rate()) / sr_f64;
             let max_frames = buf.frame_count() as f64;
+            let is_countdown = matches!(
+                voice.source,
+                VoiceSource::KeySound(KeySoundId::Countdown | KeySoundId::CountdownFinal)
+            );
             let gain = if is_metronome {
                 voice.gain
-            } else if ks_enabled {
+            } else if is_countdown || ks_enabled {
                 voice.gain * se_vol
             } else {
                 0.0

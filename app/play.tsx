@@ -4,6 +4,7 @@ import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AaoGameplayView,
+  AudioKeySoundId,
   DEFAULT_RENDER_CONFIG,
   RuleProfileCode,
   type GameplayLifecycleEventPayload,
@@ -24,6 +25,7 @@ import {
   startAudio,
   startRenderSession,
   stopRenderSession,
+  triggerKeySound,
   unloadBgm,
   updateRenderConfig,
 } from 'aao-engine-bridge';
@@ -34,6 +36,12 @@ import {
   expoPackFileSystem,
 } from '@/assets/packs';
 import { loadKeySoundPack } from '@/audio/keySoundPack';
+import { ResumeCountdownOverlay } from '@/gameplay/ResumeCountdownOverlay';
+import {
+  RESUME_COUNTDOWN_TICK_GAIN,
+  type ResumeCountdownStep,
+  useResumeCountdown,
+} from '@/gameplay/useResumeCountdown';
 import { resolveVisualPackBundle, toNativeFilePath } from '@/render/visualPacks';
 
 type TestChartId = '150030' | 'bgm001';
@@ -201,29 +209,63 @@ export default function GameplayScreen() {
     });
   }, []);
 
-  const handleBackgroundPause = useCallback((reason?: string) => {
+  const handleCountdownTick = useCallback((step: ResumeCountdownStep) => {
+    triggerKeySound(
+      step === 1 ? AudioKeySoundId.CountdownFinal : AudioKeySoundId.Countdown,
+      RESUME_COUNTDOWN_TICK_GAIN,
+    );
+  }, []);
+
+  const handleCountdownComplete = useCallback(() => {
     if (
       !mountedRef.current ||
       allowExitRef.current ||
+      menuOpenRef.current ||
       sessionResultRef.current !== null ||
-      loadingChartRef.current
+      loadingChartRef.current ||
+      AppState.currentState === 'background' ||
+      AppState.currentState === 'inactive'
     ) {
       return;
     }
-    pauseBgm();
-    if (!menuOpenRef.current) {
-      menuOpenRef.current = true;
-      setMenuOpen(true);
-    }
-    if (reason) {
-      setLastEvent(`backgroundPaused: ${reason}`);
-    }
+    playBgm();
   }, []);
+
+  const countdown = useResumeCountdown({
+    onTick: handleCountdownTick,
+    onComplete: handleCountdownComplete,
+  });
+  const cancelCountdown = countdown.cancel;
+  const startCountdown = countdown.start;
+
+  const handleBackgroundPause = useCallback(
+    (reason?: string) => {
+      if (
+        !mountedRef.current ||
+        allowExitRef.current ||
+        sessionResultRef.current !== null ||
+        loadingChartRef.current
+      ) {
+        return;
+      }
+      cancelCountdown();
+      pauseBgm();
+      if (!menuOpenRef.current) {
+        menuOpenRef.current = true;
+        setMenuOpen(true);
+      }
+      if (reason) {
+        setLastEvent(`backgroundPaused: ${reason}`);
+      }
+    },
+    [cancelCountdown],
+  );
 
   const handleLifecycleEvent = useCallback(
     (event: { nativeEvent: GameplayLifecycleEventPayload }) => {
       const { type, detail } = event.nativeEvent;
       if (type === 'finished') {
+        cancelCountdown();
         setLastEvent('finished');
         if (detail) {
           try {
@@ -242,20 +284,24 @@ export default function GameplayScreen() {
         setLastEvent(detail ? `${type}: ${detail}` : type);
       }
     },
-    [handleBackgroundPause],
+    [cancelCountdown, handleBackgroundPause],
   );
 
   const handleOpenPause = useCallback(() => {
+    cancelCountdown();
     pauseBgm();
     menuOpenRef.current = true;
     setMenuOpen(true);
-  }, []);
+  }, [cancelCountdown]);
 
   const handleResume = useCallback(() => {
+    if (sessionResultRef.current !== null || loadingChartRef.current) {
+      return;
+    }
     menuOpenRef.current = false;
     setMenuOpen(false);
-    playBgm();
-  }, []);
+    startCountdown();
+  }, [startCountdown]);
 
   const seekToStartSeconds = useCallback((startSec: number) => {
     if (startSec > 0) {
@@ -266,12 +312,13 @@ export default function GameplayScreen() {
   }, []);
 
   const handleRestart = useCallback(() => {
+    cancelCountdown();
     setSessionResult(null);
     menuOpenRef.current = false;
     setMenuOpen(false);
     seekToStartSeconds(config.startSeconds);
     playBgm();
-  }, [config.startSeconds, seekToStartSeconds]);
+  }, [cancelCountdown, config.startSeconds, seekToStartSeconds]);
 
   const handleChangeRate = useCallback((nextRate: number) => {
     setPlaybackRateState(nextRate);
@@ -288,12 +335,13 @@ export default function GameplayScreen() {
   );
 
   const handleExit = useCallback(() => {
+    cancelCountdown();
     allowExitRef.current = true;
     pauseBgm();
     stopRenderSession();
     unloadBgm();
     router.back();
-  }, [router]);
+  }, [cancelCountdown, router]);
 
   const canExitGameplay = useCallback(
     () => allowExitRef.current || sessionResultRef.current !== null,
@@ -344,23 +392,37 @@ export default function GameplayScreen() {
 
   const handleSwitchChart = useCallback(
     async (next: TestChartId) => {
+      cancelCountdown();
       setSessionResult(null);
       setChartId(next);
       menuOpenRef.current = false;
       setMenuOpen(false);
       await loadSelectedChart(next, ruleProfile);
     },
-    [loadSelectedChart, ruleProfile],
+    [cancelCountdown, loadSelectedChart, ruleProfile],
   );
 
   const handleToggleRule = useCallback(async () => {
+    cancelCountdown();
     const next =
       ruleProfile === RuleProfileCode.Aao
         ? RuleProfileCode.BestdoriStandard
         : RuleProfileCode.Aao;
     setRuleProfile(next);
     await loadSelectedChart(chartId, next);
-  }, [chartId, loadSelectedChart, ruleProfile]);
+  }, [cancelCountdown, chartId, loadSelectedChart, ruleProfile]);
+
+  const handleModalRequestClose = useCallback(() => {
+    if (countdown.isCountingDown) {
+      handleOpenPause();
+      return;
+    }
+    if (sessionResult) {
+      handleExit();
+      return;
+    }
+    handleResume();
+  }, [countdown.isCountingDown, handleExit, handleOpenPause, handleResume, sessionResult]);
 
   return (
     <View style={styles.root}>
@@ -374,7 +436,7 @@ export default function GameplayScreen() {
       ) : null}
 
       {/* 右上角透明暂停热区，按安全区对齐 Rust 绘制的真实 pause.png 图标，不遮挡素材也不干扰 7 轨触控 */}
-      {!menuOpen ? (
+      {!menuOpen && !countdown.isCountingDown ? (
         <Pressable
           testID="gameplay-pause-hitbox"
           onPress={handleOpenPause}
@@ -386,16 +448,25 @@ export default function GameplayScreen() {
         />
       ) : null}
 
-      {/* 离散暂停 / M0 真机验收调参面板：置于 Modal 独立 Window，避免被 Android SurfaceView 透明洞裁掉 */}
+      {/* 单一 Modal 承载暂停面板与 3-2-1 恢复倒计时：避免 Android SurfaceView 裁切及双 Modal 切换触发失焦自取消 */}
       <Modal
-        visible={menuOpen}
+        testID="gameplay-overlay-modal"
+        visible={menuOpen || countdown.isCountingDown}
         transparent
         animationType="fade"
         statusBarTranslucent
         navigationBarTranslucent
         supportedOrientations={['landscape']}
-        onRequestClose={sessionResult ? handleExit : handleResume}
+        onRequestClose={handleModalRequestClose}
       >
+        {countdown.step !== null ? (
+          <ResumeCountdownOverlay
+            step={countdown.step}
+            insetTop={insets.top}
+            insetRight={insets.right}
+            onPause={handleOpenPause}
+          />
+        ) : (
         <View style={styles.overlayBackdrop}>
           <View style={styles.overlayCard}>
             <View style={styles.overlayHeader}>
@@ -659,6 +730,7 @@ export default function GameplayScreen() {
             </ScrollView>
           </View>
         </View>
+        )}
       </Modal>
     </View>
   );
