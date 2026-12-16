@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { BackHandler, Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AaoGameplayView,
@@ -53,6 +53,7 @@ const TEST_CHARTS: Record<TestChartId, { label: string; chartRel: string; bgmRel
 
 export default function GameplayScreen() {
   const router = useRouter();
+  const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const { width: viewportW, height: viewportH } = useWindowDimensions();
   // Tier default mirrors `StageTier::from_size` (`W / H >= 1.75` -> phone).
@@ -75,6 +76,17 @@ export default function GameplayScreen() {
   const bundledRootRef = useRef<string | null>(null);
   const configStartRef = useRef<number>(DEFAULT_RENDER_CONFIG.startSeconds);
   const mountedRef = useRef(true);
+  const allowExitRef = useRef(false);
+  const menuOpenRef = useRef(false);
+  const sessionResultRef = useRef<JudgeSessionResult | null>(null);
+
+  useEffect(() => {
+    menuOpenRef.current = menuOpen;
+  }, [menuOpen]);
+
+  useEffect(() => {
+    sessionResultRef.current = sessionResult;
+  }, [sessionResult]);
 
   const loadSelectedChart = useCallback(
     async (nextChartId: TestChartId, nextRuleProfile: RuleProfileCodeValue) => {
@@ -239,11 +251,50 @@ export default function GameplayScreen() {
   );
 
   const handleExit = useCallback(() => {
+    allowExitRef.current = true;
     pauseBgm();
     stopRenderSession();
     unloadBgm();
     router.back();
   }, [router]);
+
+  const canExitGameplay = useCallback(
+    () => allowExitRef.current || sessionResultRef.current !== null,
+    [],
+  );
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (canExitGameplay()) {
+        handleExit();
+        return true;
+      }
+      if (!menuOpenRef.current) {
+        handleOpenPause();
+      }
+      return true;
+    });
+    return () => sub.remove();
+  }, [canExitGameplay, handleExit, handleOpenPause]);
+
+  useEffect(() => {
+    const nav = navigation as unknown as {
+      addListener: (
+        event: 'beforeRemove',
+        listener: (e: { preventDefault: () => void }) => void,
+      ) => () => void;
+    };
+    const unsubscribe = nav.addListener('beforeRemove', (e) => {
+      if (canExitGameplay()) {
+        return;
+      }
+      e.preventDefault();
+      if (!menuOpenRef.current) {
+        handleOpenPause();
+      }
+    });
+    return unsubscribe;
+  }, [canExitGameplay, handleOpenPause, navigation]);
 
   const handleSwitchChart = useCallback(
     async (next: TestChartId) => {
@@ -296,7 +347,7 @@ export default function GameplayScreen() {
         statusBarTranslucent
         navigationBarTranslucent
         supportedOrientations={['landscape']}
-        onRequestClose={handleResume}
+        onRequestClose={sessionResult ? handleExit : handleResume}
       >
         <View style={styles.overlayBackdrop}>
           <View style={styles.overlayCard}>

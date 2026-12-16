@@ -414,6 +414,7 @@ fn unheld_slide_bands_pass_past_judgement_line_while_held_bands_clip_at_line() {
         1.10,
         Some(&hidden),
         Some(&unclipped),
+        None,
         &mut scratch,
         &mut verts,
     );
@@ -434,6 +435,7 @@ fn unheld_slide_bands_pass_past_judgement_line_while_held_bands_clip_at_line() {
         1.10,
         Some(&hidden),
         Some(&held_now),
+        None,
         &mut scratch,
         &mut verts,
     );
@@ -456,6 +458,7 @@ fn unheld_slide_bands_pass_past_judgement_line_while_held_bands_clip_at_line() {
         1.55,
         Some(&hidden),
         Some(&lifted_at_150),
+        None,
         &mut scratch,
         &mut verts,
     );
@@ -475,10 +478,79 @@ fn unheld_slide_bands_pass_past_judgement_line_while_held_bands_clip_at_line() {
         3.05,
         Some(&hidden),
         Some(&unclipped),
+        None,
         &mut scratch,
         &mut verts,
     );
     assert!(!verts.is_empty(), "expected unheld trailing band segment at t=3.05s to stay visible below line");
     let min_y_tail = verts.iter().map(|v| v.position[1]).fold(f32::INFINITY, f32::min);
     assert!(min_y_tail > metrics.lane_height);
+}
+
+#[test]
+fn logical_span_hidden_bands_coexist_with_unheld_past_line_and_preserve_later_spans() {
+    // Start(1.0) -> hidden(1.5) -> Tick1(2.0) -> End(3.0) => 3 SlideBands: [0,1] = [Start..Tick1], [2] = [Tick1..End]
+    let raw = r#"[
+        {"type":"BPM","beat":0,"bpm":120},
+        {"type":"Slide","connections":[
+            {"beat":2,"lane":1},
+            {"beat":3,"lane":2,"hidden":true},
+            {"beat":4,"lane":3},
+            {"beat":6,"lane":5}
+        ]}
+    ]"#;
+    let compiled = compile_chart(&parse_chart_json(raw).expect("parse"), CompileOptions::default());
+    assert_eq!(compiled.bands.len(), 3);
+    let cfg = RenderConfig { note_speed: 6.0, ..RenderConfig::default() };
+    let metrics = FieldMetrics::compute(2412, 1080, cfg);
+    let mut scratch = BandBuilderScratch::with_capacity();
+    let mut verts_alive: Vec<BandVertex> = Vec::with_capacity(256);
+    let mut verts_first_span_missed: Vec<BandVertex> = Vec::with_capacity(256);
+
+    let hidden_slides = [false];
+    let unclipped = [f64::NEG_INFINITY];
+
+    // Before Start MISS (t=1.10s, inside late window): all 3 bands alive, head crosses past judgement line.
+    let no_hidden = [false, false, false];
+    build_slide_band_vertices_filtered(
+        &compiled,
+        &metrics,
+        cfg,
+        1.10,
+        1.10,
+        Some(&hidden_slides),
+        Some(&unclipped),
+        Some(&no_hidden),
+        &mut scratch,
+        &mut verts_alive,
+    );
+    let max_y_alive = verts_alive.iter().map(|v| v.position[1]).fold(0.0f32, f32::max);
+    assert!(
+        max_y_alive > metrics.lane_height + 20.0,
+        "unmissed unheld band must cross below judgement line, got max_y={max_y_alive}"
+    );
+
+    // Once Start MISSes (t=1.16s): logical span [Start..Tick1] (bands 0 & 1 including hidden sub-segment)
+    // vanishes immediately, while [Tick1..End] (band 2, t in [2.0, 3.0]) stays rendered above the line!
+    let first_span_hidden = [true, true, false];
+    build_slide_band_vertices_filtered(
+        &compiled,
+        &metrics,
+        cfg,
+        1.16,
+        1.16,
+        Some(&hidden_slides),
+        Some(&unclipped),
+        Some(&first_span_hidden),
+        &mut scratch,
+        &mut verts_first_span_missed,
+    );
+    assert!(!verts_first_span_missed.is_empty(), "later live span [Tick1..End] must remain rendered");
+    let max_y_remaining = verts_first_span_missed.iter().map(|v| v.position[1]).fold(0.0f32, f32::max);
+    assert!(
+        max_y_remaining < metrics.lane_height,
+        "hidden [Start..Tick1] must disappear completely; remaining [Tick1..End] should be above line {}, got {max_y_remaining}",
+        metrics.lane_height
+    );
+    assert!(verts_first_span_missed.len() < verts_alive.len());
 }

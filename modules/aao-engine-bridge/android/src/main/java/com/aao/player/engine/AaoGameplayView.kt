@@ -64,7 +64,13 @@ class AaoGameplayView(
         val w = (right - left).coerceAtLeast(0)
         val h = (bottom - top).coerceAtLeast(0)
         if (w > 0 && h > 0) {
-          systemGestureExclusionRects = listOf(Rect(0, 0, w, h))
+          // Android 10+ enforces a 200dp per-edge cap on systemGestureExclusionRects;
+          // center a <=200dp band around the judgement line (~77% height) to avoid bottom-only truncation.
+          val maxExclusionPx = (200f * resources.displayMetrics.density).toInt().coerceIn(1, h)
+          val lineY = (h * 0.77f).toInt()
+          val topPx = (lineY - maxExclusionPx / 2).coerceIn(0, (h - maxExclusionPx).coerceAtLeast(0))
+          val bottomPx = (topPx + maxExclusionPx).coerceAtMost(h)
+          systemGestureExclusionRects = listOf(Rect(0, topPx, w, bottomPx))
         }
       }
     }

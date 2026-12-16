@@ -16,7 +16,7 @@ export default function RootLayout() {
           autoHideHomeIndicator: false,
         }}
       >
-        <Stack.Screen name="play" />
+        <Stack.Screen name="play" options={{ gestureEnabled: false }} />
       </Stack>
     </SafeAreaProvider>
   );

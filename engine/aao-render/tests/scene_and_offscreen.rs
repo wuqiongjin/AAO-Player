@@ -446,3 +446,43 @@ fn simultaneous_click_line_drops_judged_note_and_disappears_when_fewer_than_two_
     );
     assert!(sim_line_bounds(&scene).is_none(), "simultaneous line must disappear when < 2 unjudged notes remain");
 }
+
+#[test]
+fn active_touches_do_not_emit_debug_lane_glow_or_touch_circles() {
+    let cfg = RenderConfig::default();
+    let metrics = FieldMetrics::compute(2400, 1080, cfg);
+    let packs = VisualPackBundle::default();
+    let mut dims = TextureDimensions::default();
+    dims.loaded[TextureSlot::Procedural as usize] = true;
+    let insets = SafeInsetsPx { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 };
+    let telem = FrameTelemetry { fps: 120.0, now_sec: 1.0, is_playing: true, ..Default::default() };
+
+    let empty_touches = ActiveTouchTracker::new();
+    let mut scene_empty = SceneFrame::new();
+    scene_empty.build(None, &packs, &dims, &metrics, cfg, insets, &empty_touches, telem);
+
+    let mut active_touches = ActiveTouchTracker::new();
+    for f in 0..3u32 {
+        active_touches.apply(TouchEvent {
+            pointer_id: f,
+            phase: TouchPhase::Down,
+            x_px: metrics.lane_center_x(2.0 + f as f64, 1.0),
+            y_px: metrics.lane_height,
+            host_time_ns: 1_000_000,
+            is_historical: false,
+        });
+    }
+    let mut scene_touched = SceneFrame::new();
+    scene_touched.build(None, &packs, &dims, &metrics, cfg, insets, &active_touches, telem);
+
+    assert_eq!(
+        scene_touched.pre_band.vertices.len(),
+        scene_empty.pre_band.vertices.len(),
+        "active touches must not emit permanent cyan debug lane glow under slide bands"
+    );
+    assert_eq!(
+        scene_touched.post_band.vertices.len(),
+        scene_empty.post_band.vertices.len(),
+        "active touches must not emit debug playline/fingertip circles"
+    );
+}

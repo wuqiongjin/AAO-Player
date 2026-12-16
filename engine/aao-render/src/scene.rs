@@ -563,21 +563,13 @@ impl SceneFrame {
             }
         }
 
-        let mut touch_lane_active = [false; 7];
-        for touch in touches.active_touches() {
-            if let Some(lane) = metrics.visual_lane_at_x_px(touch.x_px) {
-                touch_lane_active[lane] = true;
-            }
-        }
-
         let beam_uvs = [
             (SOFT_BEAM_UV.u0, SOFT_BEAM_UV.v0),
             (SOFT_BEAM_UV.u0, SOFT_BEAM_UV.v1),
             (SOFT_BEAM_UV.u1, SOFT_BEAM_UV.v1),
             (SOFT_BEAM_UV.u1, SOFT_BEAM_UV.v0),
         ];
-        for lane in 0..7usize {
-            let flash = lane_flash_alpha[lane];
+        for (lane, &flash) in lane_flash_alpha.iter().enumerate() {
             if flash > 0.01 {
                 self.pre_band.push_quad_pts(
                     TextureSlot::Procedural,
@@ -585,16 +577,6 @@ impl SceneFrame {
                     metrics.lane_flash_quad(lane),
                     beam_uvs,
                     [0.85, 0.94, 1.0, flash],
-                    0,
-                );
-            }
-            if touch_lane_active[lane] {
-                self.pre_band.push_quad_pts(
-                    TextureSlot::Procedural,
-                    BlendKind::Additive,
-                    metrics.lane_flash_quad(lane),
-                    beam_uvs,
-                    [0.18, 0.88, 1.0, 0.55],
                     0,
                 );
             }
@@ -639,27 +621,6 @@ impl SceneFrame {
             if config.auto_play || active_judge.is_some() {
                 self.emit_effects_and_holds(chart, packs, tex_dims, metrics, config, now_sec, active_judge);
             }
-        }
-
-        for touch in touches.active_touches() {
-            let r = metrics.lane_width * 0.42;
-            self.post_band.push_quad(
-                TextureSlot::Procedural,
-                BlendKind::Additive,
-                ScreenRect::new(touch.x_px - r, metrics.lane_height - r * 0.7, r * 2.0, r * 1.4),
-                RADIAL_CIRCLE_UV,
-                [0.25, 0.95, 1.0, 0.9],
-                0,
-            );
-            let fr = (metrics.surface_h * 0.032).max(16.0);
-            self.post_band.push_quad(
-                TextureSlot::Procedural,
-                BlendKind::Additive,
-                ScreenRect::new(touch.x_px - fr, touch.y_px - fr, fr * 2.0, fr * 2.0),
-                RADIAL_CIRCLE_UV,
-                [1.0, 0.45, 0.78, 0.75],
-                0,
-            );
         }
 
         self.emit_hud(chart, packs, tex_dims, metrics, config, safe_insets, touches, telemetry, active_judge);

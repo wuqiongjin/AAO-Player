@@ -512,6 +512,7 @@ fn gameplay_thread_main(
                         now_v,
                         Some(judge.finished_slides()),
                         Some(judge.slide_clip_times()),
+                        Some(judge.hidden_bands()),
                         &mut band_scratch,
                         &mut band_verts,
                     );

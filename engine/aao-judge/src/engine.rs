@@ -237,6 +237,7 @@ pub struct JudgeEngine {
     slide_node_indices: Vec<usize>,
     finished_slides: Vec<bool>,
     slide_clip_times: Vec<f64>,
+    hidden_bands: Vec<bool>,
     touches: ActiveTouchTracker,
     expire_cursor: usize,
     active_playable_count: u32,
@@ -270,6 +271,7 @@ impl JudgeEngine {
             slide_node_indices: Vec::new(),
             finished_slides: Vec::new(),
             slide_clip_times: Vec::new(),
+            hidden_bands: Vec::new(),
             touches: ActiveTouchTracker::new(),
             expire_cursor: 0,
             active_playable_count: 0,
@@ -359,6 +361,13 @@ impl JudgeEngine {
     #[inline]
     pub fn slide_clip_times(&self) -> &[f64] {
         &self.slide_clip_times
+    }
+
+    /// Per-band visibility mask aligned with `CompiledPlayChart.bands`: `true` when that band's
+    /// logical span has been invalidated (start node judged `MISS` or end node already judged).
+    #[inline]
+    pub fn hidden_bands(&self) -> &[bool] {
+        &self.hidden_bands
     }
 
     #[inline]
@@ -554,6 +563,24 @@ impl JudgeEngine {
                 self.slide_clip_times[si] = self.slide_clip_times[si].max(now_sec);
             }
         }
+        for (bi, band) in chart.bands.iter().enumerate() {
+            let start_missed = band.start_note_index.is_some_and(|idx| {
+                matches!(
+                    self.note_states.get(idx as usize),
+                    Some(NoteState::Judged {
+                        grade: JudgeGrade::Miss,
+                        ..
+                    })
+                )
+            });
+            let end_judged = band.end_note_index.is_some_and(|idx| {
+                matches!(
+                    self.note_states.get(idx as usize),
+                    Some(NoteState::Judged { .. })
+                )
+            });
+            self.hidden_bands[bi] = start_missed || end_judged;
+        }
         self.snapshot.any_hold_active = any_hold;
         self.snapshot.combo = self.combo;
         self.snapshot.max_combo = self.max_combo;
@@ -572,6 +599,7 @@ impl JudgeEngine {
         self.slide_node_indices.clear();
         self.finished_slides.clear();
         self.slide_clip_times.clear();
+        self.hidden_bands.clear();
         self.touches.clear();
         self.expire_cursor = 0;
         self.active_playable_count = 0;
@@ -643,6 +671,7 @@ impl JudgeEngine {
         self.slide_states.reserve(num_slides);
         self.finished_slides.resize(num_slides, false);
         self.slide_clip_times.resize(num_slides, f64::NEG_INFINITY);
+        self.hidden_bands.resize(chart.bands.len(), false);
         for (si, slide) in chart.slides.iter().enumerate() {
             let node_start = offsets[si];
             let node_len = counts[si];
@@ -950,59 +979,6 @@ impl JudgeEngine {
         if cand_len > 0 {
             let chosen = self.select_best_candidate(&cands[..cand_len], rate);
             self.execute_down_candidate(chart, chosen, ev, ev_time, rate, windows, out_audio);
-            return;
-        }
-
-        if !finger_bound {
-            let mut best_slide: Option<(usize, f32)> = None;
-            for (si, slide) in self.slide_states.iter().enumerate() {
-                if slide.bound_pointer.is_some() || slide.is_finished() || slide.is_folded {
-                    continue;
-                }
-                let Some(next_nidx) = self.slide_next_note_index(si) else {
-                    continue;
-                };
-                if matches!(
-                    chart.notes[next_nidx].kind,
-                    CompiledNoteKind::SlideNode {
-                        role: SlideNodeRole::Start,
-                        ..
-                    }
-                ) {
-                    continue;
-                }
-                let next_t = chart.notes[next_nidx].real_seconds;
-                if ev_time > next_t + windows.slide_late_ms * 0.001 * rate {
-                    continue;
-                }
-                let mut matched_band = false;
-                for band in chart.slide_bands(si as u32) {
-                    if band.covers_time(ev_time) {
-                        matched_band = true;
-                        let lane = band.lane_at_time(ev_time);
-                        let touch_lane = viewport.touch_lane(ev.x_px);
-                        let eff = viewport.effective_lane(lane);
-                        if let Some(dist) = viewport.hitbox_distance(touch_lane, eff, eff)
-                            && best_slide.is_none_or(|(_, best_d)| dist < best_d)
-                        {
-                            best_slide = Some((si, dist));
-                        }
-                    }
-                }
-                if !matched_band && ev_time >= next_t - windows.bad_ms * 0.001 * rate {
-                    let touch_lane = viewport.touch_lane(ev.x_px);
-                    let eff = viewport.effective_lane(chart.notes[next_nidx].lane);
-                    if let Some(dist) = viewport.hitbox_distance(touch_lane, eff, eff)
-                        && best_slide.is_none_or(|(_, best_d)| dist < best_d)
-                    {
-                        best_slide = Some((si, dist));
-                    }
-                }
-            }
-            if let Some((si, _)) = best_slide {
-                self.slide_states[si].bound_pointer = Some(ev.pointer_id);
-                self.slide_states[si].end_flick_anchor = Some((ev.x_px, ev.y_px));
-            }
         }
     }
 
@@ -1289,13 +1265,20 @@ impl JudgeEngine {
         viewport: JudgeViewport,
         out_audio: &mut Vec<JudgeAudioEvent>,
     ) {
+        let mut consumed_by_flick = false;
         if let Some(nidx) = self.find_armed_flick_for_pointer(ev.pointer_id) {
             self.evaluate_armed_flick_motion(
                 chart, nidx, ev, ev_time, rate, windows, viewport, true, out_audio,
             );
+            consumed_by_flick = true;
         }
 
         let Some(si) = self.find_slide_for_finger(ev.pointer_id) else {
+            if !consumed_by_flick {
+                self.try_settle_unbound_slide_end_up(
+                    chart, ev, ev_time, rate, windows, viewport, out_audio,
+                );
+            }
             return;
         };
         let Some(nidx) = self.slide_next_note_index(si) else {
@@ -1338,6 +1321,83 @@ impl JudgeEngine {
     }
 
     #[allow(clippy::too_many_arguments)]
+    fn try_settle_unbound_slide_end_up(
+        &mut self,
+        chart: &CompiledPlayChart,
+        ev: TouchEvent,
+        ev_time: f64,
+        rate: f64,
+        windows: JudgeWindows,
+        viewport: JudgeViewport,
+        out_audio: &mut Vec<JudgeAudioEvent>,
+    ) {
+        struct UnboundSlideEndCandidate {
+            slide_idx: usize,
+            note_idx: usize,
+            grade: JudgeGrade,
+            dt_real_ms: f64,
+            real_seconds: f64,
+            lat_dist: f32,
+        }
+
+        let mut best: Option<UnboundSlideEndCandidate> = None;
+        for (si, slide) in self.slide_states.iter().enumerate() {
+            if slide.bound_pointer.is_some() || slide.is_finished() || slide.is_folded {
+                continue;
+            }
+            let Some(nidx) = self.slide_next_note_index(si) else {
+                continue;
+            };
+            if self.note_states[nidx] != NoteState::Pending {
+                continue;
+            }
+            let note = &chart.notes[nidx];
+            if !matches!(
+                note.kind,
+                CompiledNoteKind::SlideNode {
+                    role: SlideNodeRole::End,
+                    flick: false,
+                    ..
+                }
+            ) {
+                continue;
+            }
+            let Some(lat_dist) = Self::hitbox_distance_for_note(note, ev.x_px, viewport) else {
+                continue;
+            };
+            let dt_real_ms = (ev_time - note.real_seconds) / rate * 1000.0;
+            let Some(grade) = grade_slide_end_release(windows, slide.is_straight_long, dt_real_ms) else {
+                continue;
+            };
+            let better = best.as_ref().is_none_or(|b| {
+                note.real_seconds < b.real_seconds - 1e-6
+                    || ((note.real_seconds - b.real_seconds).abs() <= 1e-6 && lat_dist < b.lat_dist)
+            });
+            if better {
+                best = Some(UnboundSlideEndCandidate {
+                    slide_idx: si,
+                    note_idx: nidx,
+                    grade,
+                    dt_real_ms,
+                    real_seconds: note.real_seconds,
+                    lat_dist,
+                });
+            }
+        }
+        if let Some(chosen) = best {
+            self.record_judgement(
+                chart,
+                chosen.note_idx,
+                chosen.grade,
+                chosen.dt_real_ms,
+                ev_time,
+                out_audio,
+            );
+            self.advance_slide_cursor(chosen.slide_idx);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn resolve_bound_slide_up(
         &mut self,
         chart: &CompiledPlayChart,
@@ -1370,14 +1430,9 @@ impl JudgeEngine {
                 let in_lane = Self::is_in_lane_hitbox(note.lane, ev.x_px, viewport);
                 let grade = if !in_lane {
                     JudgeGrade::Miss
-                } else if is_straight {
-                    windows
-                        .grade_five_tier(dt_real_ms.abs())
-                        .unwrap_or(JudgeGrade::Miss)
-                } else if dt_real_ms >= -windows.perfect_ms && dt_real_ms <= windows.slide_late_ms {
-                    JudgeGrade::Perfect
                 } else {
-                    JudgeGrade::Miss
+                    grade_slide_end_release(windows, is_straight, dt_real_ms)
+                        .unwrap_or(JudgeGrade::Miss)
                 };
                 self.record_judgement(chart, nidx, grade, dt_real_ms, ev_time, out_audio);
                 self.slide_states[si].bound_pointer = None;
@@ -1681,8 +1736,15 @@ impl JudgeEngine {
                 let expire_at = note.real_seconds + late_ms * 0.001 * rate;
                 if now_sec > expire_at {
                     self.record_judgement(chart, i, JudgeGrade::Miss, late_ms, now_sec, out_audio);
-                    if let CompiledNoteKind::SlideNode { slide_index, .. } = note.kind {
-                        self.advance_slide_cursor(slide_index as usize);
+                    if let CompiledNoteKind::SlideNode { slide_index, role, .. } = note.kind {
+                        let si = slide_index as usize;
+                        if matches!(role, SlideNodeRole::Tick | SlideNodeRole::End)
+                            && let Some(slide) = self.slide_states.get_mut(si)
+                        {
+                            slide.bound_pointer = None;
+                            slide.end_flick_anchor = None;
+                        }
+                        self.advance_slide_cursor(si);
                     }
                 }
             }
@@ -1843,6 +1905,21 @@ fn slide_end_flick_window(windows: JudgeWindows, is_straight_long: bool) -> (f64
         (-windows.bad_ms, windows.bad_ms)
     } else {
         (0.0, windows.slide_late_ms)
+    }
+}
+
+#[inline]
+fn grade_slide_end_release(
+    windows: JudgeWindows,
+    is_straight: bool,
+    dt_real_ms: f64,
+) -> Option<JudgeGrade> {
+    if is_straight {
+        windows.grade_five_tier(dt_real_ms.abs())
+    } else if dt_real_ms >= -windows.perfect_ms && dt_real_ms <= windows.slide_late_ms {
+        Some(JudgeGrade::Perfect)
+    } else {
+        None
     }
 }
 

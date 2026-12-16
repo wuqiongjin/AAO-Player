@@ -140,6 +140,12 @@ pub struct SlideBand {
     /// Hold-cap style for the logical span: `true` if the playback-earlier visible endpoint of this
     /// logical span is a middle node (`Tick`), `false` if it is a slide endpoint (`Start`/`End`).
     pub hold_among: bool,
+    /// Final sorted `CompiledPlayChart.notes` index of the logical span's start visible node
+    /// (`None` if that endpoint was pre-origin skipped at `real_seconds < 0`).
+    pub start_note_index: Option<u32>,
+    /// Final sorted `CompiledPlayChart.notes` index of the logical span's end visible node
+    /// (`None` if that endpoint was pre-origin skipped at `real_seconds < 0`).
+    pub end_note_index: Option<u32>,
 }
 
 impl SlideBand {
@@ -460,8 +466,24 @@ pub fn compile_chart_with_time_scale(
         }
     }
 
-    // Sort playable notes by playback clock (`real_seconds`) ascending (stable).
-    notes.sort_by(|a, b| a.real_seconds.total_cmp(&b.real_seconds));
+    // Sort playable notes by playback clock (`real_seconds`) ascending (stable),
+    // and remap each `SlideBand`'s logical-span endpoint indices to final sorted note indices.
+    let mut indexed_notes: Vec<(usize, CompiledNote)> = notes.into_iter().enumerate().collect();
+    indexed_notes.sort_by(|(_, a), (_, b)| a.real_seconds.total_cmp(&b.real_seconds));
+    let mut note_remap = vec![0u32; indexed_notes.len()];
+    let mut notes = Vec::with_capacity(indexed_notes.len());
+    for (new_idx, (old_idx, note)) in indexed_notes.into_iter().enumerate() {
+        note_remap[old_idx] = new_idx as u32;
+        notes.push(note);
+    }
+    for band in &mut bands {
+        if let Some(ref mut idx) = band.start_note_index {
+            *idx = note_remap[*idx as usize];
+        }
+        if let Some(ref mut idx) = band.end_note_index {
+            *idx = note_remap[*idx as usize];
+        }
+    }
 
     let mut sim_participants: Vec<SimParticipant> = notes
         .iter()
@@ -548,6 +570,7 @@ fn compile_slide(raw_connections: &[ParsedSlideConnection], ctx: &mut SlideCompi
         .iter()
         .map(|c| ctx.bpm_timeline.beat_to_seconds(c.beat))
         .collect();
+    let mut projected_note_indices: Vec<Option<u32>> = vec![None; projected.len()];
 
     for (i, conn) in projected.iter().enumerate() {
         if conn.hidden {
@@ -590,6 +613,7 @@ fn compile_slide(raw_connections: &[ParsedSlideConnection], ctx: &mut SlideCompi
             tier: 0,
         };
 
+        projected_note_indices[i] = Some(ctx.notes.len() as u32);
         ctx.notes.push(CompiledNote {
             beat: conn.beat,
             real_seconds,
@@ -624,6 +648,8 @@ fn compile_slide(raw_connections: &[ParsedSlideConnection], ctx: &mut SlideCompi
                 span_end
             };
             let hold_among = lead_idx != 0 && lead_idx != last_idx;
+            let start_note_index = projected_note_indices[span_start];
+            let end_note_index = projected_note_indices[span_end];
 
             for j in span_start..span_end {
                 let t0 = proj_times[j];
@@ -646,6 +672,8 @@ fn compile_slide(raw_connections: &[ParsedSlideConnection], ctx: &mut SlideCompi
                     v1,
                     sp,
                     hold_among,
+                    start_note_index,
+                    end_note_index,
                 });
                 if t0 > *ctx.end_seconds {
                     *ctx.end_seconds = t0;

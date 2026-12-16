@@ -339,10 +339,10 @@ fn slice2_slides_long_vs_curved_mid_drift_single_finger_recatch_and_pause() {
     eng.step(&[make_touch(a, 2.5, 10, TouchPhase::Up, lane_x(vp, 2.5), y)], a, 2.5, vp, &mut audio);
     assert_eq!(eng.session_result().miss, 2, "early lift must immediately MISS Tick2 only");
     assert!(!eng.snapshot().any_hold_active);
-    // Re-bind mid-band at 3.5s and release at End (4.0s) -> PERFECT
+    // Mid-band blank period at 3.5s must NOT re-bind or activate hold; unbound Up at End (4.0s) settles PERFECT
     let a = anchor_at(3.5, 1.0);
     eng.step(&[make_touch(a, 3.5, 11, TouchPhase::Down, lane_x(vp, 3.5), y)], a, 3.5, vp, &mut audio);
-    assert!(eng.snapshot().any_hold_active);
+    assert!(!eng.snapshot().any_hold_active, "mid-band Down after MISS must not bind slide");
     let a = anchor_at(4.0, 1.0);
     eng.step(&[make_touch(a, 4.0, 11, TouchPhase::Up, lane_x(vp, 4.0), y)], a, 4.0, vp, &mut audio);
     assert_eq!(eng.snapshot().last_judge.unwrap().grade, JudgeGrade::Perfect);
@@ -657,10 +657,10 @@ fn slice5_practice_mode_rate_start_seconds_mirror_and_extreme_charts() {
     assert!(!eng.is_note_visible(0), "note before startSeconds must be skipped");
     assert!(!eng.is_note_visible(1), "slide Start before startSeconds must be skipped");
     assert!(eng.is_note_visible(2), "slide End after startSeconds remains playable");
-    // Mid-band bind at 3.0s, release at End (4.0s) -> AP on 1 active note, score 0 (practice)
+    // Mid-band Down at 3.0s does not bind; unbound Up in End (4.0s) tail window settles AP on 1 active note
     let a = anchor_at(3.0, 1.0);
     eng.step(&[make_touch(a, 3.0, 1, TouchPhase::Down, lane_x(vp, 3.0), y)], a, 3.0, vp, &mut audio);
-    assert!(eng.snapshot().any_hold_active);
+    assert!(!eng.snapshot().any_hold_active);
     let a = anchor_at(4.0, 1.0);
     eng.step(&[make_touch(a, 4.0, 1, TouchPhase::Up, lane_x(vp, 3.0), y)], a, 4.0, vp, &mut audio);
     let r = eng.session_result();
@@ -1079,4 +1079,142 @@ fn recatch_slide_end_flick_does_not_hang_and_completes_cleanly() {
     eng2.step(&[], a, 3.5, vp, &mut audio);
     assert_eq!(eng2.session_result().miss, 3);
     assert_eq!(eng2.finished_slides(), &[true]);
+}
+
+#[test]
+fn issue18_slide_band_lifecycle_node_independence_no_midband_recatch_and_tick_timeout_unbind() {
+    let vp = viewport_1334();
+    let y = 560.0;
+    let mut audio = Vec::new();
+
+    // 1. 2-point straight long: missed Start hides [Start, End] immediately after late window,
+    //    rejects mid-band Down, keeps End alive for unbound tail Up (symmetric 5-tier).
+    let straight_raw = r#"[
+        {"type":"BPM","beat":0,"bpm":120},
+        {"type":"Slide","connections":[{"beat":2,"lane":2},{"beat":6,"lane":2}]}
+    ]"#;
+    let straight_chart = Arc::new(compile_chart(&parse_chart_json(straight_raw).unwrap(), CompileOptions::default()));
+    let mut eng = JudgeEngine::new(JudgeConfig::default());
+    eng.load_chart(Some(Arc::clone(&straight_chart)));
+
+    // Within Start late window (1.0s + 100ms): band still visible, late press would still work.
+    let a = anchor_at(1.10, 1.0);
+    eng.step(&[], a, 1.10, vp, &mut audio);
+    assert_eq!(eng.hidden_bands(), &[false], "band must remain visible while Start is inside late window");
+    assert_eq!(eng.session_result().miss, 0);
+
+    // Late hit inside Start late window works (reset after verifying).
+    eng.step(&[make_touch(a, 1.10, 1, TouchPhase::Down, lane_x(vp, 2.0), y)], a, 1.10, vp, &mut audio);
+    assert_eq!(eng.snapshot().last_judge.unwrap().grade, JudgeGrade::Good);
+    assert_eq!(eng.hidden_bands(), &[false]);
+    assert!(eng.snapshot().any_hold_active);
+
+    // Reset and let Start expire past bad_ms (+150ms -> 1.16s).
+    eng.reset_for_start(0.0);
+    let a = anchor_at(1.16, 1.0);
+    eng.step(&[], a, 1.16, vp, &mut audio);
+    assert_eq!(eng.session_result().miss, 1);
+    assert_eq!(eng.hidden_bands(), &[true], "[Start, End] must hide immediately when Start MISSes");
+    assert!(!eng.finished_slides()[0], "End must remain independent and playable");
+    assert!(eng.is_note_visible(1), "End node stays visible after Start MISS");
+
+    // Mid-band Down at 2.0s must NOT bind or activate hold.
+    let a = anchor_at(2.0, 1.0);
+    eng.step(&[make_touch(a, 2.0, 2, TouchPhase::Down, lane_x(vp, 2.0), y)], a, 2.0, vp, &mut audio);
+    assert!(!eng.snapshot().any_hold_active, "mid-band Down must not bind missed slide");
+
+    // Unbound Up at End +80ms (3.08s) settles straight LongEnd as GREAT (SLOW).
+    let a = anchor_at(3.08, 1.0);
+    eng.step(&[make_touch(a, 3.08, 2, TouchPhase::Up, lane_x(vp, 2.0), y)], a, 3.08, vp, &mut audio);
+    assert_eq!(eng.snapshot().last_judge.unwrap().grade, JudgeGrade::Great);
+    assert_eq!(eng.snapshot().last_judge.unwrap().timing_bias, Some(TimingBias::Slow));
+    assert!(eng.finished_slides()[0]);
+
+    // 2. 2-point curved slide & 2-point flick-end slide: missed Start hides band, End stays independent.
+    let curved_and_flick_raw = r#"[
+        {"type":"BPM","beat":0,"bpm":120},
+        {"type":"Slide","connections":[{"beat":2,"lane":1},{"beat":6,"lane":3}]},
+        {"type":"Slide","connections":[{"beat":8,"lane":4},{"beat":12,"lane":5,"flick":true}]}
+    ]"#;
+    let cf_chart = Arc::new(compile_chart(&parse_chart_json(curved_and_flick_raw).unwrap(), CompileOptions::default()));
+    let mut eng = JudgeEngine::new(JudgeConfig::default());
+    eng.load_chart(Some(cf_chart));
+    let a = anchor_at(1.20, 1.0);
+    eng.step(&[], a, 1.20, vp, &mut audio);
+    assert_eq!(eng.hidden_bands(), &[true, false]);
+    // Unbound Up before curved End window (-80ms = 2.92s) must NOT falsely MISS the unbound End.
+    let a = anchor_at(2.92, 1.0);
+    eng.step(&[make_touch(a, 2.92, 3, TouchPhase::Up, lane_x(vp, 3.0), y)], a, 2.92, vp, &mut audio);
+    assert_eq!(eng.session_result().miss, 1, "early unbound Up outside window must not miss End");
+    // Unbound Up inside curved End window (+120ms = 3.12s) -> PERFECT.
+    let a = anchor_at(3.12, 1.0);
+    eng.step(&[make_touch(a, 3.12, 4, TouchPhase::Up, lane_x(vp, 3.0), y)], a, 3.12, vp, &mut audio);
+    assert_eq!(eng.snapshot().last_judge.unwrap().grade, JudgeGrade::Perfect);
+
+    // Slide 1 (flick end): miss Start at 4.0s, band hides, End(flick) at 6.0s recatches by swipe.
+    let a = anchor_at(4.20, 1.0);
+    eng.step(&[], a, 4.20, vp, &mut audio);
+    assert_eq!(eng.hidden_bands(), &[true, true]);
+    let a = anchor_at(6.02, 1.0);
+    eng.step(&[make_touch(a, 6.02, 5, TouchPhase::Down, lane_x(vp, 5.0), y)], a, 6.02, vp, &mut audio);
+    let a = anchor_at(6.05, 1.0);
+    eng.step(&[make_touch(a, 6.05, 5, TouchPhase::Move, lane_x(vp, 5.0) + vp.lane_width * 0.6, y)], a, 6.05, vp, &mut audio);
+    assert_eq!(eng.snapshot().last_judge.unwrap().grade, JudgeGrade::Perfect);
+    assert!(eng.finished_slides()[1]);
+
+    // 3. Multi-point slide with hidden transition sub-segments:
+    //    Start(1.0) -> hidden(1.5) -> Tick1(2.0) -> hidden(2.5) -> Tick2(3.0) -> End(4.0)
+    //    bands: [0,1] = [Start..Tick1], [2,3] = [Tick1..Tick2], [4] = [Tick2..End]
+    let multi_hidden_raw = r#"[
+        {"type":"BPM","beat":0,"bpm":120},
+        {"type":"Slide","connections":[
+            {"beat":2,"lane":1},
+            {"beat":3,"lane":2,"hidden":true},
+            {"beat":4,"lane":3},
+            {"beat":5,"lane":4,"hidden":true},
+            {"beat":6,"lane":5},
+            {"beat":8,"lane":5}
+        ]}
+    ]"#;
+    let mh_chart = Arc::new(compile_chart(&parse_chart_json(multi_hidden_raw).unwrap(), CompileOptions::default()));
+    assert_eq!(mh_chart.bands.len(), 5);
+    let mut eng = JudgeEngine::new(JudgeConfig::default());
+    eng.load_chart(Some(Arc::clone(&mh_chart)));
+
+    // 3a. Miss Start -> ONLY [Start..Tick1] (bands 0,1) hide; [Tick1..Tick2] (2,3) & [Tick2..End] (4) stay visible.
+    let a = anchor_at(1.20, 1.0);
+    eng.step(&[], a, 1.20, vp, &mut audio);
+    assert_eq!(eng.hidden_bands(), &[true, true, false, false, false]);
+
+    // Recatch Tick1 at 2.02s -> binds hold.
+    let a = anchor_at(2.02, 1.0);
+    eng.step(&[make_touch(a, 2.02, 10, TouchPhase::Down, lane_x(vp, 3.0), y)], a, 2.02, vp, &mut audio);
+    assert!(eng.snapshot().any_hold_active);
+
+    // Early lift at 2.40s before Tick2(3.0s) -> Tick2 MISSes, BOTH [Tick1..Tick2] (2,3) AND [Tick2..End] (4) hide immediately!
+    let a = anchor_at(2.40, 1.0);
+    eng.step(&[make_touch(a, 2.40, 10, TouchPhase::Up, lane_x(vp, 3.5), y)], a, 2.40, vp, &mut audio);
+    assert!(!eng.snapshot().any_hold_active);
+    assert_eq!(eng.hidden_bands(), &[true, true, true, true, true]);
+    assert!(!eng.finished_slides()[0], "End must remain playable after Tick2 early-lift MISS");
+
+    // 3b. Hold Start, drift off-lane so Tick1 times out MISS at 2.25s -> must unbind bound_pointer,
+    //     stop any_hold_active, and hide [Start..Tick1] & [Tick1..Tick2] while keeping [Tick2..End] visible!
+    eng.reset_for_start(0.0);
+    let a = anchor_at(1.0, 1.0);
+    eng.step(&[make_touch(a, 1.0, 20, TouchPhase::Down, lane_x(vp, 1.0), y)], a, 1.0, vp, &mut audio);
+    assert!(eng.snapshot().any_hold_active);
+    let a = anchor_at(1.8, 1.0);
+    eng.step(&[make_touch(a, 1.8, 20, TouchPhase::Move, lane_x(vp, 0.0), y)], a, 1.8, vp, &mut audio);
+    assert!(eng.snapshot().any_hold_active);
+    // Expire Tick1 (2.0 + 0.20 = 2.20 -> 2.25s)
+    let a = anchor_at(2.25, 1.0);
+    eng.step(&[], a, 2.25, vp, &mut audio);
+    assert_eq!(eng.session_result().miss, 1);
+    assert!(!eng.snapshot().any_hold_active, "Tick timeout MISS must unbind pointer and stop hold");
+    assert_eq!(
+        eng.hidden_bands(),
+        &[true, true, true, true, false],
+        "Tick1 timeout MISS hides [Start..Tick1] and [Tick1..Tick2], keeping [Tick2..End] alive"
+    );
 }

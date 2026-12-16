@@ -91,7 +91,7 @@ pub fn build_slide_band_vertices(
     scratch: &mut BandBuilderScratch,
     out: &mut Vec<BandVertex>,
 ) {
-    build_slide_band_vertices_filtered(chart, metrics, config, now_sec, now_visual, None, None, scratch, out);
+    build_slide_band_vertices_filtered(chart, metrics, config, now_sec, now_visual, None, None, None, scratch, out);
 }
 
 /// Computes the positive `delta_visual` past the judgement line at which `field_y(approach_a)`
@@ -112,6 +112,7 @@ pub fn build_slide_band_vertices_filtered(
     now_visual: f64,
     hidden_slides: Option<&[bool]>,
     slide_clip_times: Option<&[f64]>,
+    hidden_bands: Option<&[bool]>,
     scratch: &mut BandBuilderScratch,
     out: &mut Vec<BandVertex>,
 ) {
@@ -142,7 +143,13 @@ pub fn build_slide_band_vertices_filtered(
         }
 
         let mut any_potentially_visible = false;
-        for b in bands {
+        for (offset, b) in bands.iter().enumerate() {
+            if hidden_bands
+                .and_then(|m| m.get(start_idx + offset).copied())
+                .unwrap_or(false)
+            {
+                continue;
+            }
             let b_t_max = b.t0.max(b.t1);
             let b_v_min = b.v0.min(b.v1);
             let b_v_max = b.v0.max(b.v1);
@@ -159,7 +166,17 @@ pub fn build_slide_band_vertices_filtered(
         let skin = if slide.sp { 1.0f32 } else { 0.0f32 };
         scratch.chain.clear();
 
-        for band in bands {
+        for (offset, band) in bands.iter().enumerate() {
+            if hidden_bands
+                .and_then(|m| m.get(start_idx + offset).copied())
+                .unwrap_or(false)
+            {
+                if !scratch.chain.is_empty() {
+                    flush_chain(&scratch.chain, skin, surface_h, &mut scratch.run_ranges, out);
+                    scratch.chain.clear();
+                }
+                continue;
+            }
             if let Some((p0, p1)) = project_visible_segment(
                 band,
                 metrics,
