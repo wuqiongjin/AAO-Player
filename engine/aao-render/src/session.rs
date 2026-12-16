@@ -20,7 +20,7 @@ use wgpu::{
 use crate::assets::VisualPackBundle;
 use crate::band::{BandBuilderScratch, BandVertex, build_slide_band_vertices, build_slide_band_vertices_filtered};
 use crate::config::{RenderConfig, SafeInsetsPx};
-use crate::geometry::{FieldMetrics, HudLayout};
+use crate::geometry::{FieldMetrics, HudLayout, ScreenRect};
 use crate::gpu::{GpuContext, global_gpu_lock};
 use crate::scene::{FrameTelemetry, SceneFrame};
 
@@ -31,6 +31,7 @@ pub enum LifecycleEvent {
     Finished(String),
     Failed(String),
     Error(String),
+    PauseRequested,
 }
 
 pub trait AudioSessionBridge: Send + Sync + 'static {
@@ -38,6 +39,92 @@ pub trait AudioSessionBridge: Send + Sync + 'static {
     fn trigger_key_sound(&self, spec: KeySoundSpec, gain: f32);
     fn trigger_key_sound_id(&self, id: KeySoundId, gain: f32);
     fn set_slide_hold_loop(&self, active: bool);
+    fn pause(&self) {}
+}
+
+/// Tracks a pointer pressing the top-right HUD pause button (`hud_layout.pause_box`).
+/// Triggers pause on `Up` inside the expanded comfort hitbox so multi-touch gameplay fingers
+/// can stay held while another finger taps pause, and dragging off cancels accidental taps.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct PauseButtonHitTracker {
+    armed_pointer: Option<u32>,
+}
+
+impl PauseButtonHitTracker {
+    pub const fn new() -> Self {
+        Self { armed_pointer: None }
+    }
+
+    pub fn reset(&mut self) {
+        self.armed_pointer = None;
+    }
+
+    #[inline]
+    fn contains(pause_box: ScreenRect, x: f32, y: f32, pad_ratio: f32) -> bool {
+        let pad = (pause_box.w.max(pause_box.h) * pad_ratio).max(12.0);
+        x >= pause_box.x - pad
+            && x <= pause_box.right() + pad
+            && y >= pause_box.y - pad
+            && y <= pause_box.bottom() + pad
+    }
+
+    /// Processes a batch of touch events, filtering out events owned by the armed pause pointer
+    /// into `out_gameplay_events`. Returns `true` if a valid pause `Up` completed in this batch.
+    pub fn filter_batch(
+        &mut self,
+        batch: &[TouchEvent],
+        pause_box: ScreenRect,
+        allow_trigger: bool,
+        out_gameplay_events: &mut Vec<TouchEvent>,
+    ) -> bool {
+        out_gameplay_events.clear();
+        if !allow_trigger {
+            self.armed_pointer = None;
+            out_gameplay_events.extend_from_slice(batch);
+            return false;
+        }
+        let mut triggered = false;
+        for &ev in batch {
+            match ev.phase {
+                aao_judge::TouchPhase::Down => {
+                    if self.armed_pointer.is_none()
+                        && Self::contains(pause_box, ev.x_px, ev.y_px, 0.25)
+                    {
+                        self.armed_pointer = Some(ev.pointer_id);
+                        continue;
+                    }
+                    out_gameplay_events.push(ev);
+                }
+                aao_judge::TouchPhase::Move => {
+                    if self.armed_pointer == Some(ev.pointer_id) {
+                        if !Self::contains(pause_box, ev.x_px, ev.y_px, 0.50) {
+                            self.armed_pointer = None;
+                        }
+                        continue;
+                    }
+                    out_gameplay_events.push(ev);
+                }
+                aao_judge::TouchPhase::Up => {
+                    if self.armed_pointer == Some(ev.pointer_id) {
+                        self.armed_pointer = None;
+                        if Self::contains(pause_box, ev.x_px, ev.y_px, 0.50) {
+                            triggered = true;
+                        }
+                        continue;
+                    }
+                    out_gameplay_events.push(ev);
+                }
+                aao_judge::TouchPhase::Cancel => {
+                    if self.armed_pointer == Some(ev.pointer_id) {
+                        self.armed_pointer = None;
+                        continue;
+                    }
+                    out_gameplay_events.push(ev);
+                }
+            }
+        }
+        triggered
+    }
 }
 
 pub struct SendSurfaceTarget(pub SurfaceTargetUnsafe);
@@ -286,6 +373,8 @@ fn gameplay_thread_main(
     let mut safe_insets = SafeInsetsPx::default();
 
     let mut touch_batch: Vec<TouchEvent> = Vec::with_capacity(512);
+    let mut gameplay_touch_batch: Vec<TouchEvent> = Vec::with_capacity(512);
+    let mut pause_hit = PauseButtonHitTracker::new();
     let mut touches = ActiveTouchTracker::new();
     let mut judge = JudgeEngine::new(config.judge_config());
     let mut judge_audio_buf: Vec<JudgeAudioEvent> = Vec::with_capacity(64);
@@ -342,6 +431,7 @@ fn gameplay_thread_main(
                 }
                 SessionCommand::DetachSurface { reply } => {
                     attached = None;
+                    pause_hit.reset();
                     touches.clear();
                     judge.on_pause();
                     if hold_loop_active {
@@ -403,8 +493,21 @@ fn gameplay_thread_main(
             break;
         }
 
+        let (surf_w, surf_h) = attached.as_ref().map_or((1334, 750), |s| (s.width, s.height));
+        let metrics = FieldMetrics::compute(surf_w, surf_h, config);
+        let hud_layout = HudLayout::compute(&metrics, safe_insets);
+
         touch_rx.drain_into(&mut touch_batch);
-        for ev in &touch_batch {
+        let pause_triggered = pause_hit.filter_batch(
+            &touch_batch,
+            hud_layout.pause_box,
+            attached.is_some() && !finished_emitted,
+            &mut gameplay_touch_batch,
+        );
+        if pause_triggered {
+            audio.pause();
+        }
+        for ev in &gameplay_touch_batch {
             touches.apply(*ev);
         }
 
@@ -415,10 +518,9 @@ fn gameplay_thread_main(
             on_event(LifecycleEvent::Paused);
         }
         was_playing = anchor.is_playing;
-
-        let (surf_w, surf_h) = attached.as_ref().map_or((1334, 750), |s| (s.width, s.height));
-        let metrics = FieldMetrics::compute(surf_w, surf_h, config);
-        let hud_layout = HudLayout::compute(&metrics, safe_insets);
+        if pause_triggered {
+            on_event(LifecycleEvent::PauseRequested);
+        }
         let judge_viewport = JudgeViewport {
             surface_w: metrics.surface_w,
             surface_h: metrics.surface_h,
@@ -468,7 +570,7 @@ fn gameplay_thread_main(
                     hold_loop_active = any_hold;
                 }
             } else {
-                judge.step(&touch_batch, anchor, now_sec, judge_viewport, &mut judge_audio_buf);
+                judge.step(&gameplay_touch_batch, anchor, now_sec, judge_viewport, &mut judge_audio_buf);
                 if anchor.is_playing {
                     for ev in &judge_audio_buf {
                         audio.trigger_key_sound_id(ev.id, ev.gain);
@@ -623,4 +725,85 @@ fn attach_surface_on_singleton(
     }
     *guard = Some(ctx);
     Ok(AttachedSurface { surface, format, width, height })
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aao_judge::TouchPhase;
+
+    fn ev(pid: u32, phase: TouchPhase, x: f32, y: f32) -> TouchEvent {
+        TouchEvent {
+            pointer_id: pid,
+            phase,
+            x_px: x,
+            y_px: y,
+            host_time_ns: 0,
+            is_historical: false,
+        }
+    }
+
+    #[test]
+    fn pause_hitbox_triggers_on_up_while_another_finger_holds_track() {
+        let mut tracker = PauseButtonHitTracker::new();
+        let pause_box = ScreenRect::new(1200.0, 20.0, 78.0, 78.0);
+        let mut out = Vec::new();
+
+        // Finger 1 holds track; Finger 2 presses pause_box -> filtered out, not triggered yet.
+        let triggered = tracker.filter_batch(
+            &[
+                ev(1, TouchPhase::Down, 400.0, 600.0),
+                ev(2, TouchPhase::Down, 1239.0, 59.0),
+            ],
+            pause_box,
+            true,
+            &mut out,
+        );
+        assert!(!triggered);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].pointer_id, 1);
+
+        // Finger 2 lifts inside pause_box while Finger 1 stays held -> triggers pause!
+        let triggered = tracker.filter_batch(
+            &[
+                ev(1, TouchPhase::Move, 405.0, 600.0),
+                ev(2, TouchPhase::Up, 1245.0, 62.0),
+            ],
+            pause_box,
+            true,
+            &mut out,
+        );
+        assert!(triggered);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].pointer_id, 1);
+    }
+
+    #[test]
+    fn pause_hitbox_drag_out_cancels_pause() {
+        let mut tracker = PauseButtonHitTracker::new();
+        let pause_box = ScreenRect::new(1200.0, 20.0, 78.0, 78.0);
+        let mut out = Vec::new();
+
+        assert!(!tracker.filter_batch(&[ev(3, TouchPhase::Down, 1239.0, 59.0)], pause_box, true, &mut out));
+        assert!(out.is_empty());
+        // Drag far away from pause_box -> disarms.
+        assert!(!tracker.filter_batch(&[ev(3, TouchPhase::Move, 900.0, 300.0)], pause_box, true, &mut out));
+        assert!(!tracker.filter_batch(&[ev(3, TouchPhase::Up, 1239.0, 59.0)], pause_box, true, &mut out));
+    }
+
+    #[test]
+    fn pause_hitbox_disabled_passes_through_without_triggering() {
+        let mut tracker = PauseButtonHitTracker::new();
+        let pause_box = ScreenRect::new(1200.0, 20.0, 78.0, 78.0);
+        let mut out = Vec::new();
+
+        assert!(!tracker.filter_batch(
+            &[ev(4, TouchPhase::Down, 1239.0, 59.0), ev(4, TouchPhase::Up, 1239.0, 59.0)],
+            pause_box,
+            false,
+            &mut out,
+        ));
+        assert_eq!(out.len(), 2);
+    }
 }

@@ -353,7 +353,7 @@ fn slice2_slides_long_vs_curved_mid_drift_single_finger_recatch_and_pause() {
     assert_eq!(eng.session_result().perfect, 2);
     assert_eq!(eng.session_result().miss, 2);
 
-    // D. Pause/detach mid-slide must NOT immediately MISS; resume allows re-catching Tick/End
+    // D. Pause/detach mid-slide must NOT immediately MISS; pre-holding during countdown rebinds on resume (ADR-0002 §3.1(5) B1)
     let mut eng = JudgeEngine::new(JudgeConfig::default());
     eng.load_chart(Some(multi));
     let a = anchor_at(1.0, 1.0);
@@ -361,9 +361,11 @@ fn slice2_slides_long_vs_curved_mid_drift_single_finger_recatch_and_pause() {
     eng.on_pause();
     assert_eq!(eng.session_result().miss, 0, "pause must not issue immediate MISS");
     assert!(!eng.snapshot().any_hold_active);
-    // Resume and catch Tick1 at 2.0s
+    // Pre-place finger 2 during countdown before resume, then resume and hit Tick1 at 2.02s
+    let ap = paused_anchor_at(1.5, 1.0);
+    eng.step(&[make_touch(ap, 1.5, 2, TouchPhase::Down, lane_x(vp, 2.0), y)], ap, 1.5, vp, &mut audio);
     let a = anchor_at(2.02, 1.0);
-    eng.step(&[make_touch(a, 2.02, 2, TouchPhase::Down, lane_x(vp, 2.0), y)], a, 2.02, vp, &mut audio);
+    eng.step(&[], a, 2.02, vp, &mut audio);
     assert_eq!(eng.snapshot().last_judge.unwrap().grade, JudgeGrade::Perfect);
 
     // E. 1 finger binds at most 1 slide simultaneously (cannot steal adjacent parallel slide)
@@ -1291,4 +1293,274 @@ fn issue19_empty_lane_tap_stage_sfx_bounds_mirror_and_no_double_trigger() {
     assert_eq!(audio.len(), 1, "consumed note tap must emit only the note key sound");
     assert_eq!(audio[0].id, KeySoundId::Tap);
     assert_eq!(engine.snapshot().empty_taps().count(), 0);
+}
+
+
+fn paused_anchor_at(song_sec: f64, rate: f64) -> ClockAnchor {
+    let mut a = anchor_at(song_sec, rate);
+    a.is_playing = false;
+    a
+}
+
+#[test]
+fn issue22_pause_and_resume_rebinds_held_slide_end_and_end_flick() {
+    let parsed = parse_chart_json(
+        r#"[
+            {"type":"BPM","beat":0,"bpm":60},
+            {"type":"Slide","connections":[
+                {"beat":1,"lane":1},
+                {"beat":3,"lane":3},
+                {"beat":5,"lane":5,"flick":true}
+            ]}
+        ]"#,
+    )
+    .expect("parse chart");
+    let chart = Arc::new(compile_chart(&parsed, CompileOptions::default()));
+    let vp = viewport_1334();
+    let y = vp.surface_h * 0.78;
+    let mut eng = JudgeEngine::new(JudgeConfig::default());
+    eng.load_chart(Some(chart));
+    let mut audio = Vec::new();
+
+    // Hit Start at t=1.0 on lane 1 with pointer 1.
+    let a1 = anchor_at(1.0, 1.0);
+    eng.step(&[make_touch(a1, 1.0, 1, TouchPhase::Down, lane_x(vp, 1.0), y)], a1, 1.0, vp, &mut audio);
+    assert_eq!(eng.session_result().perfect, 1);
+    assert!(eng.snapshot().any_hold_active);
+
+    // Pause at t=2.0 (mid-band, interpolated lane = 2.0). Simulate repeated on_pause() (e.g. DetachSurface).
+    eng.on_pause();
+    eng.on_pause();
+    assert!(!eng.snapshot().any_hold_active);
+
+    // During 3-2-1 countdown (is_playing == false), player pre-places finger 9 on lane 2.0.
+    // Must not trigger empty-tap Stage SFX or judge anything while paused.
+    let ap = paused_anchor_at(2.0, 1.0);
+    eng.step(
+        &[make_touch(ap, 2.0, 9, TouchPhase::Down, lane_x(vp, 2.0), y)],
+        ap,
+        2.0,
+        vp,
+        &mut audio,
+    );
+    assert!(audio.is_empty(), "pre-hold during countdown must not emit Stage SFX");
+    assert_eq!(eng.snapshot().empty_taps().count(), 0);
+
+    // Resume at t=2.0: finger 9 is already on lane 2.0 -> must seamlessly rebind!
+    let a2 = anchor_at(2.0, 1.0);
+    eng.step(&[], a2, 2.0, vp, &mut audio);
+    assert!(eng.snapshot().any_hold_active, "slide must immediately resume hold glow and SFX");
+    assert_eq!(eng.session_result().miss, 0);
+
+    // Move finger 9 to lane 3.0 for Tick at t=3.0 -> PERFECT.
+    let a3 = anchor_at(3.0, 1.0);
+    eng.step(
+        &[make_touch(a3, 3.0, 9, TouchPhase::Move, lane_x(vp, 3.0), y)],
+        a3,
+        3.0,
+        vp,
+        &mut audio,
+    );
+    assert_eq!(eng.session_result().perfect, 2);
+
+    // Move to lane 5.0 at t=5.0, then flick right -> EndFlick PERFECT!
+    let a5 = anchor_at(5.0, 1.0);
+    eng.step(
+        &[make_touch(a5, 5.0, 9, TouchPhase::Move, lane_x(vp, 5.0), y)],
+        a5,
+        5.0,
+        vp,
+        &mut audio,
+    );
+    let a5b = anchor_at(5.04, 1.0);
+    eng.step(
+        &[make_touch(a5b, 5.04, 9, TouchPhase::Move, lane_x(vp, 5.5), y)],
+        a5b,
+        5.04,
+        vp,
+        &mut audio,
+    );
+    assert_eq!(eng.session_result().perfect, 3);
+    assert_eq!(eng.session_result().miss, 0);
+}
+
+#[test]
+fn issue22_resume_without_holding_breaks_slide_immediately_no_free_hold() {
+    let parsed = parse_chart_json(
+        r#"[
+            {"type":"BPM","beat":0,"bpm":60},
+            {"type":"Slide","connections":[
+                {"beat":1,"lane":2},
+                {"beat":3,"lane":2},
+                {"beat":5,"lane":2}
+            ]}
+        ]"#,
+    )
+    .expect("parse chart");
+    let chart = Arc::new(compile_chart(&parsed, CompileOptions::default()));
+    let vp = viewport_1334();
+    let y = vp.surface_h * 0.78;
+    let mut eng = JudgeEngine::new(JudgeConfig::default());
+    eng.load_chart(Some(chart));
+    let mut audio = Vec::new();
+
+    // Hit Start at t=1.0.
+    let a1 = anchor_at(1.0, 1.0);
+    eng.step(&[make_touch(a1, 1.0, 1, TouchPhase::Down, lane_x(vp, 2.0), y)], a1, 1.0, vp, &mut audio);
+    assert_eq!(eng.session_result().perfect, 1);
+
+    // Pause at t=1.5, resume at t=1.5 WITHOUT holding finger on lane 2.
+    eng.on_pause();
+    let a_res = anchor_at(1.5, 1.0);
+    eng.step(&[], a_res, 1.5, vp, &mut audio);
+
+    // Scheme B1: immediate early-release MISS on Tick (t=3.0) and bands [Start..Tick] + [Tick..End] hidden.
+    assert_eq!(eng.session_result().miss, 1, "resuming without holding must immediately break slide");
+    assert!(!eng.snapshot().any_hold_active);
+    assert_eq!(eng.hidden_bands(), &[true, true]);
+
+    // End node at t=5.0 remains independently playable per ADR-0002 §3.1(3).
+    let a_end = anchor_at(5.0, 1.0);
+    eng.step(
+        &[make_touch(a_end, 5.0, 2, TouchPhase::Up, lane_x(vp, 2.0), y)],
+        a_end,
+        5.0,
+        vp,
+        &mut audio,
+    );
+    assert_eq!(eng.session_result().perfect, 2);
+    assert_eq!(eng.session_result().miss, 1);
+}
+
+#[test]
+fn issue22_normal_dropped_slide_does_not_gain_paused_hold_privilege() {
+    let parsed = parse_chart_json(
+        r#"[
+            {"type":"BPM","beat":0,"bpm":60},
+            {"type":"Slide","connections":[
+                {"beat":1,"lane":3},
+                {"beat":4,"lane":3}
+            ]}
+        ]"#,
+    )
+    .expect("parse chart");
+    let chart = Arc::new(compile_chart(&parsed, CompileOptions::default()));
+    let vp = viewport_1334();
+    let y = vp.surface_h * 0.78;
+    let mut eng = JudgeEngine::new(JudgeConfig::default());
+    eng.load_chart(Some(chart));
+    let mut audio = Vec::new();
+
+    // Miss Start (let it expire at t=1.2).
+    let a_miss = anchor_at(1.2, 1.0);
+    eng.step(&[], a_miss, 1.2, vp, &mut audio);
+    assert_eq!(eng.session_result().miss, 1);
+
+    // Pause and pre-hold lane 3, then resume at t=2.0 -> must NOT rebind mid-band!
+    eng.on_pause();
+    let ap = paused_anchor_at(2.0, 1.0);
+    eng.step(&[make_touch(ap, 2.0, 5, TouchPhase::Down, lane_x(vp, 3.0), y)], ap, 2.0, vp, &mut audio);
+    let a_res = anchor_at(2.0, 1.0);
+    eng.step(&[], a_res, 2.0, vp, &mut audio);
+
+    assert!(!eng.snapshot().any_hold_active, "dropped slide must not rebind on resume");
+    assert_eq!(eng.session_result().miss, 1, "must not add extra MISS for an already-unbound slide");
+}
+
+#[test]
+fn issue22_parallel_dual_slides_pause_and_resume_assign_nearest_fingers() {
+    let parsed = parse_chart_json(
+        r#"[
+            {"type":"BPM","beat":0,"bpm":60},
+            {"type":"Slide","connections":[{"beat":1,"lane":1},{"beat":4,"lane":1}]},
+            {"type":"Slide","connections":[{"beat":1,"lane":5},{"beat":4,"lane":5}]}
+        ]"#,
+    )
+    .expect("parse chart");
+    let chart = Arc::new(compile_chart(&parsed, CompileOptions::default()));
+    let vp = viewport_1334();
+    let y = vp.surface_h * 0.78;
+    let mut eng = JudgeEngine::new(JudgeConfig::default());
+    eng.load_chart(Some(chart));
+    let mut audio = Vec::new();
+
+    let a1 = anchor_at(1.0, 1.0);
+    eng.step(
+        &[
+            make_touch(a1, 1.0, 1, TouchPhase::Down, lane_x(vp, 1.0), y),
+            make_touch(a1, 1.0, 2, TouchPhase::Down, lane_x(vp, 5.0), y),
+        ],
+        a1,
+        1.0,
+        vp,
+        &mut audio,
+    );
+    assert_eq!(eng.session_result().perfect, 2);
+
+    eng.on_pause();
+    let ap = paused_anchor_at(2.0, 1.0);
+    eng.step(
+        &[
+            make_touch(ap, 2.0, 10, TouchPhase::Down, lane_x(vp, 5.0), y),
+            make_touch(ap, 2.0, 11, TouchPhase::Down, lane_x(vp, 1.0), y),
+        ],
+        ap,
+        2.0,
+        vp,
+        &mut audio,
+    );
+    let a2 = anchor_at(2.0, 1.0);
+    eng.step(&[], a2, 2.0, vp, &mut audio);
+    assert_eq!(eng.session_result().miss, 0);
+    assert_eq!(eng.snapshot().active_holds().count(), 2);
+
+    let a4 = anchor_at(4.0, 1.0);
+    eng.step(
+        &[
+            make_touch(a4, 4.0, 10, TouchPhase::Up, lane_x(vp, 5.0), y),
+            make_touch(a4, 4.0, 11, TouchPhase::Up, lane_x(vp, 1.0), y),
+        ],
+        a4,
+        4.0,
+        vp,
+        &mut audio,
+    );
+    assert_eq!(eng.session_result().perfect, 4);
+    assert_eq!(eng.session_result().miss, 0);
+}
+
+#[test]
+fn issue22_pause_in_late_end_window_rebinds_using_end_node_lane_fallback() {
+    let parsed = parse_chart_json(
+        r#"[
+            {"type":"BPM","beat":0,"bpm":60},
+            {"type":"Slide","connections":[
+                {"beat":1,"lane":1},
+                {"beat":2,"lane":3}
+            ]}
+        ]"#,
+    )
+    .expect("parse chart");
+    let chart = Arc::new(compile_chart(&parsed, CompileOptions::default()));
+    let vp = viewport_1334();
+    let y = vp.surface_h * 0.78;
+    let mut eng = JudgeEngine::new(JudgeConfig::default());
+    eng.load_chart(Some(chart));
+    let mut audio = Vec::new();
+
+    let a1 = anchor_at(1.0, 1.0);
+    eng.step(&[make_touch(a1, 1.0, 1, TouchPhase::Down, lane_x(vp, 1.0), y)], a1, 1.0, vp, &mut audio);
+    // Pause at t=2.05 (50ms past End at t=2.0, still inside +200ms non-straight late window).
+    eng.on_pause();
+    let ap = paused_anchor_at(2.05, 1.0);
+    eng.step(&[make_touch(ap, 2.05, 7, TouchPhase::Down, lane_x(vp, 3.0), y)], ap, 2.05, vp, &mut audio);
+
+    let a2 = anchor_at(2.05, 1.0);
+    eng.step(&[], a2, 2.05, vp, &mut audio);
+    assert_eq!(eng.session_result().miss, 0);
+    assert!(eng.snapshot().any_hold_active);
+
+    let a3 = anchor_at(2.10, 1.0);
+    eng.step(&[make_touch(a3, 2.10, 7, TouchPhase::Up, lane_x(vp, 3.0), y)], a3, 2.10, vp, &mut audio);
+    assert_eq!(eng.session_result().perfect, 2);
 }

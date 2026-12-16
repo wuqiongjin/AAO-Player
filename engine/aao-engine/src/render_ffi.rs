@@ -54,6 +54,10 @@ impl AudioSessionBridge for GlobalAudioBridge {
     fn set_slide_hold_loop(&self, active: bool) {
         audio_ffi::audio_set_slide_hold_loop_active(active);
     }
+
+    fn pause(&self) {
+        let _ = audio_ffi::aao_audio_pause();
+    }
 }
 
 struct SessionSlot {
@@ -115,6 +119,7 @@ pub fn lifecycle_code_and_detail(ev: &LifecycleEvent) -> (u8, &str) {
         LifecycleEvent::Finished(detail) => (2, detail.as_str()),
         LifecycleEvent::Failed(msg) => (3, msg.as_str()),
         LifecycleEvent::Error(msg) => (4, msg.as_str()),
+        LifecycleEvent::PauseRequested => (5, ""),
     }
 }
 

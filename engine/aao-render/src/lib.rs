@@ -33,6 +33,6 @@ pub use scene::{
     BlendKind, FrameTelemetry, SceneFrame, SpriteBatch, SpriteBatchList, SpriteVertex,
     TextureDimensions, TextureSlot,
 };
-pub use session::{AudioSessionBridge, LifecycleEvent, RenderSession, SessionHotHandles, VsyncSignal};
+pub use session::{AudioSessionBridge, LifecycleEvent, PauseButtonHitTracker, RenderSession, SessionHotHandles, VsyncSignal};
 
 pub const CRATE_NAME: &str = "aao-render";

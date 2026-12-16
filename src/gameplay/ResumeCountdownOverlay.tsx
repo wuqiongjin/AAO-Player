@@ -2,7 +2,6 @@ import { useEffect, useRef } from 'react';
 import {
   Animated,
   Easing,
-  Pressable,
   StyleSheet,
   View,
   useWindowDimensions,
@@ -15,9 +14,6 @@ import {
 export interface ResumeCountdownOverlayProps {
   step: ResumeCountdownStep;
   beatDurationMs?: number;
-  insetTop?: number;
-  insetRight?: number;
-  onPause: () => void;
 }
 
 const STEP_PALETTE: Record<
@@ -50,9 +46,6 @@ const STEP_PALETTE: Record<
 export function ResumeCountdownOverlay({
   step,
   beatDurationMs = RESUME_COUNTDOWN_BEAT_MS,
-  insetTop = 0,
-  insetRight = 0,
-  onPause,
 }: ResumeCountdownOverlayProps) {
   const { width, height } = useWindowDimensions();
   const isPhoneTier = width / Math.max(1, height) >= 1.75;
@@ -156,17 +149,7 @@ export function ResumeCountdownOverlay({
   });
 
   return (
-    <View style={styles.scrim} testID="resume-countdown-overlay" pointerEvents="auto">
-      {/* Keep top-right pause hitbox active during 3-2-1 so player can re-pause immediately */}
-      <Pressable
-        testID="countdown-pause-hitbox"
-        onPress={onPause}
-        style={[
-          styles.pauseHitbox,
-          { top: Math.max(4, insetTop + 4), right: insetRight + 8 },
-        ]}
-        accessibilityLabel="取消倒计时并返回暂停"
-      />
+    <View style={styles.scrim} testID="resume-countdown-overlay" pointerEvents="none">
 
       <View style={styles.emblemStack} pointerEvents="none">
         <View style={[styles.centerWrap, { width: outerSize, height: outerSize }]}>
@@ -305,18 +288,16 @@ export function ResumeCountdownOverlay({
 
 const styles = StyleSheet.create({
   scrim: {
-    flex: 1,
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
     backgroundColor: 'rgba(4, 8, 18, 0.28)',
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  pauseHitbox: {
-    position: 'absolute',
-    width: 48,
-    height: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
     zIndex: 10,
+    elevation: 10,
   },
   emblemStack: {
     alignItems: 'center',

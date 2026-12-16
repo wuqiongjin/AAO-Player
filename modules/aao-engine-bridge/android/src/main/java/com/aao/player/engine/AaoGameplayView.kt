@@ -117,6 +117,7 @@ class AaoGameplayView(
         1 -> "paused"
         2 -> "finished"
         3 -> "failed"
+        5 -> "pauseRequested"
         else -> "error"
       }
       onLifecycleEvent(mapOf("type" to type, "detail" to detail))

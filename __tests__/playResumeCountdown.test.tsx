@@ -132,7 +132,10 @@ describe('Gameplay resume 3-2-1 countdown (Issue 21)', () => {
   async function renderAndWaitBoot() {
     const view = await render(<GameplayScreen />);
     await waitFor(() => expect(capturedOnLifecycleEvent).toBeDefined());
-    await waitFor(() => expect(screen.queryByTestId('gameplay-pause-hitbox')).toBeTruthy());
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     return view;
   }
 
@@ -148,7 +151,9 @@ describe('Gameplay resume 3-2-1 countdown (Issue 21)', () => {
     jest.mocked(playBgm).mockClear();
     jest.mocked(triggerKeySound).mockClear();
 
-    await fireEvent.press(screen.getByTestId('gameplay-pause-hitbox'));
+    await act(async () => {
+      capturedOnLifecycleEvent!({ nativeEvent: { type: 'pauseRequested', detail: '' } });
+    });
     expect(screen.getByText('继续播放')).toBeTruthy();
 
     await fireEvent.press(screen.getByText('继续播放'));
@@ -192,7 +197,9 @@ describe('Gameplay resume 3-2-1 countdown (Issue 21)', () => {
     jest.mocked(playBgm).mockClear();
     jest.mocked(pauseBgm).mockClear();
 
-    await fireEvent.press(screen.getByTestId('gameplay-pause-hitbox'));
+    await act(async () => {
+      capturedOnLifecycleEvent!({ nativeEvent: { type: 'pauseRequested', detail: '' } });
+    });
     await fireEvent.press(screen.getByText('继续播放'));
     expect(screen.getByTestId('resume-countdown-number').props.children).toBe(3);
 
@@ -222,7 +229,9 @@ describe('Gameplay resume 3-2-1 countdown (Issue 21)', () => {
     jest.mocked(playBgm).mockClear();
 
     for (const nextState of ['inactive', 'background'] as const) {
-      await fireEvent.press(screen.getByTestId('gameplay-pause-hitbox'));
+      await act(async () => {
+      capturedOnLifecycleEvent!({ nativeEvent: { type: 'pauseRequested', detail: '' } });
+    });
       await fireEvent.press(screen.getByText('继续播放'));
       expect(screen.getByTestId('resume-countdown-overlay')).toBeTruthy();
 
@@ -252,7 +261,9 @@ describe('Gameplay resume 3-2-1 countdown (Issue 21)', () => {
     jest.mocked(playBgm).mockClear();
 
     // 1. Hardware back handler path
-    await fireEvent.press(screen.getByTestId('gameplay-pause-hitbox'));
+    await act(async () => {
+      capturedOnLifecycleEvent!({ nativeEvent: { type: 'pauseRequested', detail: '' } });
+    });
     await fireEvent.press(screen.getByText('继续播放'));
     expect(screen.getByTestId('resume-countdown-overlay')).toBeTruthy();
 
@@ -263,12 +274,14 @@ describe('Gameplay resume 3-2-1 countdown (Issue 21)', () => {
     expect(screen.queryByTestId('resume-countdown-overlay')).toBeNull();
     expect(screen.getByText('继续播放')).toBeTruthy();
 
-    // 2. Android Modal onRequestClose path
+    // 2. Countdown overlay passes touches through (pointerEvents="none") for track pre-holding
     await fireEvent.press(screen.getByText('继续播放'));
-    expect(screen.getByTestId('resume-countdown-overlay')).toBeTruthy();
+    const overlay = screen.getByTestId('resume-countdown-overlay');
+    expect(overlay.props.pointerEvents).toBe('none');
+    expect(screen.queryByTestId('gameplay-overlay-modal')).toBeNull();
 
     await act(async () => {
-      fireEvent(screen.getByTestId('gameplay-overlay-modal'), 'requestClose');
+      backListener?.();
     });
 
     expect(screen.queryByTestId('resume-countdown-overlay')).toBeNull();
@@ -284,11 +297,15 @@ describe('Gameplay resume 3-2-1 countdown (Issue 21)', () => {
     await renderAndWaitBoot();
     jest.mocked(playBgm).mockClear();
 
-    await fireEvent.press(screen.getByTestId('gameplay-pause-hitbox'));
+    await act(async () => {
+      capturedOnLifecycleEvent!({ nativeEvent: { type: 'pauseRequested', detail: '' } });
+    });
     await fireEvent.press(screen.getByText('继续播放'));
     expect(screen.getByTestId('resume-countdown-overlay')).toBeTruthy();
 
-    await fireEvent.press(screen.getByTestId('countdown-pause-hitbox'));
+    await act(async () => {
+      capturedOnLifecycleEvent!({ nativeEvent: { type: 'pauseRequested', detail: '' } });
+    });
     expect(screen.queryByTestId('resume-countdown-overlay')).toBeNull();
     expect(screen.getByText('继续播放')).toBeTruthy();
 
@@ -303,7 +320,9 @@ describe('Gameplay resume 3-2-1 countdown (Issue 21)', () => {
     jest.mocked(playBgm).mockClear();
     jest.mocked(triggerKeySound).mockClear();
 
-    await fireEvent.press(screen.getByTestId('gameplay-pause-hitbox'));
+    await act(async () => {
+      capturedOnLifecycleEvent!({ nativeEvent: { type: 'pauseRequested', detail: '' } });
+    });
     await fireEvent.press(screen.getByText('重头开始'));
 
     expect(screen.queryByTestId('resume-countdown-overlay')).toBeNull();
@@ -348,7 +367,9 @@ describe('Gameplay resume 3-2-1 countdown (Issue 21)', () => {
     const view = await renderAndWaitBoot();
     jest.mocked(playBgm).mockClear();
 
-    await fireEvent.press(screen.getByTestId('gameplay-pause-hitbox'));
+    await act(async () => {
+      capturedOnLifecycleEvent!({ nativeEvent: { type: 'pauseRequested', detail: '' } });
+    });
     await fireEvent.press(screen.getByText('继续播放'));
     expect(screen.getByTestId('resume-countdown-overlay')).toBeTruthy();
 

@@ -255,6 +255,7 @@ struct SlideState {
     next_cursor: usize,
     bound_pointer: Option<u32>,
     end_flick_anchor: Option<(f32, f32)>,
+    paused_hold: bool,
 }
 
 impl SlideState {
@@ -304,6 +305,7 @@ pub struct JudgeEngine {
     offset_sum_ms: f64,
     hit_count: u32,
     last_judge_time: Option<f64>,
+    has_paused_holds: bool,
 
     snapshot: JudgeRenderSnapshot,
 }
@@ -337,6 +339,7 @@ impl JudgeEngine {
             offset_sum_ms: 0.0,
             hit_count: 0,
             last_judge_time: None,
+            has_paused_holds: false,
             snapshot: JudgeRenderSnapshot::new(),
         }
     }
@@ -379,6 +382,10 @@ impl JudgeEngine {
     pub fn on_pause(&mut self) {
         self.touches.clear();
         for slide in &mut self.slide_states {
+            if slide.bound_pointer.is_some() && !slide.is_finished() && !slide.is_folded {
+                slide.paused_hold = true;
+                self.has_paused_holds = true;
+            }
             slide.bound_pointer = None;
             slide.end_flick_anchor = None;
         }
@@ -512,6 +519,10 @@ impl JudgeEngine {
         };
 
         let windows = self.config.preset.windows();
+
+        if self.has_paused_holds && anchor.is_playing {
+            self.resolve_paused_holds(&chart, now_sec, viewport, out_audio);
+        }
 
         for &ev in events {
             self.touches.apply(ev);
@@ -665,6 +676,7 @@ impl JudgeEngine {
         self.offset_sum_ms = 0.0;
         self.hit_count = 0;
         self.last_judge_time = None;
+        self.has_paused_holds = false;
         self.snapshot = JudgeRenderSnapshot::new();
         self.snapshot.show_fast_slow = self.config.show_fast_slow;
         self.snapshot.is_practice = self.config.is_practice(self.playback_rate);
@@ -762,6 +774,7 @@ impl JudgeEngine {
                 next_cursor,
                 bound_pointer: None,
                 end_flick_anchor: None,
+                paused_hold: false,
             });
         }
     }
@@ -820,6 +833,106 @@ impl JudgeEngine {
                 s.bound_pointer = None;
                 s.end_flick_anchor = None;
                 self.finished_slides[slide_idx] = true;
+            }
+        }
+    }
+
+    /// Resolves slides suspended by `on_pause()` on the first playing frame after resume (ADR-0002 §3.1(5) B1).
+    /// Greedily matches each suspended slide to the nearest unbound active finger on its current band lane;
+    /// any suspended slide without an active finger at resume immediately breaks as an early-release MISS.
+    fn resolve_paused_holds(
+        &mut self,
+        chart: &CompiledPlayChart,
+        now_sec: f64,
+        viewport: JudgeViewport,
+        out_audio: &mut Vec<JudgeAudioEvent>,
+    ) {
+        self.has_paused_holds = false;
+        let mut suspended: [(usize, f64); 32] = [(0, 0.0); 32];
+        let mut suspended_len = 0usize;
+
+        for (si, slide) in self.slide_states.iter_mut().enumerate() {
+            if !slide.paused_hold {
+                continue;
+            }
+            slide.paused_hold = false;
+            if slide.is_finished() || slide.is_folded {
+                continue;
+            }
+            let mut target_lane: Option<f64> = None;
+            for band in chart.slide_bands(si as u32) {
+                if band.t0 != band.t1 && band.covers_time(now_sec) {
+                    target_lane = Some(band.lane_at_time(now_sec));
+                    break;
+                }
+            }
+            if target_lane.is_none() && slide.next_cursor < slide.node_len {
+                let nidx = self.slide_node_indices[slide.node_start + slide.next_cursor];
+                target_lane = Some(chart.notes[nidx].lane);
+            }
+            if let Some(lane) = target_lane
+                && suspended_len < suspended.len()
+            {
+                suspended[suspended_len] = (si, lane);
+                suspended_len += 1;
+            }
+        }
+
+        if suspended_len == 0 {
+            return;
+        }
+
+        let mut matched_slide = [false; 32];
+        let mut used_pointers: [u32; 32] = [0; 32];
+        let mut used_ptr_len = 0usize;
+
+        loop {
+            let mut best: Option<(usize, u32, f32, f32, f32)> = None;
+            for (idx, &(si, chart_lane)) in suspended[..suspended_len].iter().enumerate() {
+                if matched_slide[idx] {
+                    continue;
+                }
+                let eff_lane = viewport.effective_lane(chart_lane);
+                for t in self.touches.active_touches() {
+                    if !viewport.is_valid_down_y(t.y_px) {
+                        continue;
+                    }
+                    if self.is_finger_bound_to_slide(t.pointer_id)
+                        || used_pointers[..used_ptr_len].contains(&t.pointer_id)
+                    {
+                        continue;
+                    }
+                    let touch_lane = viewport.touch_lane(t.x_px);
+                    let Some(dist) = viewport.hitbox_distance(touch_lane, eff_lane, eff_lane) else {
+                        continue;
+                    };
+                    if best.is_none_or(|b| dist < b.4 || ((dist - b.4).abs() <= 1e-6 && si < suspended[b.0].0)) {
+                        best = Some((idx, t.pointer_id, t.x_px, t.y_px, dist));
+                    }
+                }
+            }
+            let Some((idx, pid, tx, ty, _)) = best else {
+                break;
+            };
+            let si = suspended[idx].0;
+            matched_slide[idx] = true;
+            if used_ptr_len < used_pointers.len() {
+                used_pointers[used_ptr_len] = pid;
+                used_ptr_len += 1;
+            }
+            self.slide_states[si].bound_pointer = Some(pid);
+            self.slide_states[si].end_flick_anchor = Some((tx, ty));
+        }
+
+        for (idx, &(si, _)) in suspended[..suspended_len].iter().enumerate() {
+            if matched_slide[idx] {
+                continue;
+            }
+            if let Some(nidx) = self.slide_next_note_index(si)
+                && self.note_states[nidx] == NoteState::Pending
+            {
+                self.record_judgement(chart, nidx, JudgeGrade::Miss, 0.0, now_sec, out_audio);
+                self.advance_slide_cursor(si);
             }
         }
     }

@@ -16,6 +16,7 @@ internal final class AaoLifecycleRouter {
     case 1: type = "paused"
     case 2: type = "finished"
     case 3: type = "failed"
+    case 5: type = "pauseRequested"
     default: type = "error"
     }
     DispatchQueue.main.async { [weak self] in

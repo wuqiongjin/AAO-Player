@@ -1,7 +1,7 @@
 import { requireNativeViewManager } from 'expo-modules-core';
 import type { ViewProps } from 'react-native';
 
-export type GameplayLifecycleEventType = 'ready' | 'paused' | 'backgroundPaused' | 'finished' | 'failed' | 'error';
+export type GameplayLifecycleEventType = 'ready' | 'paused' | 'pauseRequested' | 'backgroundPaused' | 'finished' | 'failed' | 'error';
 
 export interface GameplayLifecycleEventPayload {
   type: GameplayLifecycleEventType;

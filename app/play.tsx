@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, BackHandler, Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AaoGameplayView,
   AudioKeySoundId,
@@ -62,7 +61,6 @@ const TEST_CHARTS: Record<TestChartId, { label: string; chartRel: string; bgmRel
 export default function GameplayScreen() {
   const router = useRouter();
   const navigation = useNavigation();
-  const insets = useSafeAreaInsets();
   const { width: viewportW, height: viewportH } = useWindowDimensions();
   // Tier default mirrors `StageTier::from_size` (`W / H >= 1.75` -> phone).
   const autoLineRatio = viewportW / Math.max(1, viewportH) >= 1.75 ? 0.777 : 0.758;
@@ -261,6 +259,13 @@ export default function GameplayScreen() {
     [cancelCountdown],
   );
 
+  const handleOpenPause = useCallback(() => {
+    cancelCountdown();
+    pauseBgm();
+    menuOpenRef.current = true;
+    setMenuOpen(true);
+  }, [cancelCountdown]);
+
   const handleLifecycleEvent = useCallback(
     (event: { nativeEvent: GameplayLifecycleEventPayload }) => {
       const { type, detail } = event.nativeEvent;
@@ -278,21 +283,24 @@ export default function GameplayScreen() {
         }
         menuOpenRef.current = true;
         setMenuOpen(true);
+      } else if (type === 'pauseRequested') {
+        if (
+          mountedRef.current &&
+          !allowExitRef.current &&
+          !loadingChartRef.current &&
+          sessionResultRef.current === null &&
+          !menuOpenRef.current
+        ) {
+          handleOpenPause();
+        }
       } else if (type === 'backgroundPaused') {
         handleBackgroundPause(detail || 'native');
       } else {
         setLastEvent(detail ? `${type}: ${detail}` : type);
       }
     },
-    [cancelCountdown, handleBackgroundPause],
+    [cancelCountdown, handleBackgroundPause, handleOpenPause],
   );
-
-  const handleOpenPause = useCallback(() => {
-    cancelCountdown();
-    pauseBgm();
-    menuOpenRef.current = true;
-    setMenuOpen(true);
-  }, [cancelCountdown]);
 
   const handleResume = useCallback(() => {
     if (sessionResultRef.current !== null || loadingChartRef.current) {
@@ -435,23 +443,15 @@ export default function GameplayScreen() {
         />
       ) : null}
 
-      {/* 右上角透明暂停热区，按安全区对齐 Rust 绘制的真实 pause.png 图标，不遮挡素材也不干扰 7 轨触控 */}
-      {!menuOpen && !countdown.isCountingDown ? (
-        <Pressable
-          testID="gameplay-pause-hitbox"
-          onPress={handleOpenPause}
-          style={[
-            styles.pauseHitbox,
-            { top: Math.max(4, insets.top + 4), right: insets.right + 8 },
-          ]}
-          accessibilityLabel="暂停与 M0 参数调试"
-        />
+      {/* 3-2-1 恢复倒计时透传浮层（pointerEvents="none"）：不拦截底层原生触控，允许提前预按滑条及多指点右上角暂停 */}
+      {!menuOpen && countdown.step !== null ? (
+        <ResumeCountdownOverlay step={countdown.step} />
       ) : null}
 
-      {/* 单一 Modal 承载暂停面板与 3-2-1 恢复倒计时：避免 Android SurfaceView 裁切及双 Modal 切换触发失焦自取消 */}
+      {/* 暂停与结算面板 Modal（仅 menuOpen 时展示；打歌与倒计时期间暂停热区由 Rust hud_layout.pause_box 原生处理） */}
       <Modal
         testID="gameplay-overlay-modal"
-        visible={menuOpen || countdown.isCountingDown}
+        visible={menuOpen}
         transparent
         animationType="fade"
         statusBarTranslucent
@@ -459,14 +459,6 @@ export default function GameplayScreen() {
         supportedOrientations={['landscape']}
         onRequestClose={handleModalRequestClose}
       >
-        {countdown.step !== null ? (
-          <ResumeCountdownOverlay
-            step={countdown.step}
-            insetTop={insets.top}
-            insetRight={insets.right}
-            onPause={handleOpenPause}
-          />
-        ) : (
         <View style={styles.overlayBackdrop}>
           <View style={styles.overlayCard}>
             <View style={styles.overlayHeader}>
@@ -730,7 +722,6 @@ export default function GameplayScreen() {
             </ScrollView>
           </View>
         </View>
-        )}
       </Modal>
     </View>
   );
@@ -740,15 +731,6 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: '#000000',
-  },
-  pauseHitbox: {
-    position: 'absolute',
-    top: 4,
-    right: 8,
-    width: 48,
-    height: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   overlayBackdrop: {
     position: 'absolute',

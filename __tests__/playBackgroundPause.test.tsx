@@ -116,7 +116,10 @@ describe('Gameplay background / focus-loss auto-pause (Issue 20)', () => {
     await render(<GameplayScreen />);
     await waitFor(() => expect(capturedOnLifecycleEvent).toBeDefined());
     // Wait for boot() async completion so loadingChartRef becomes false.
-    await waitFor(() => expect(screen.queryByTestId('gameplay-pause-hitbox')).toBeTruthy());
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
 
     jest.mocked(pauseBgm).mockClear();
     jest.mocked(playBgm).mockClear();
