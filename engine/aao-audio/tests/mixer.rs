@@ -489,3 +489,310 @@ fn mixer_stage_key_sound_plays_when_loaded_and_is_silent_when_empty_or_muted() {
     mixer.render(&mut out, 4_000_000, 0.0);
     assert_eq!(peak(&out), 0.0, "Stage SFX must mute when se_volume is 0");
 }
+
+#[test]
+fn mixer_dedups_same_keysound_within_burst_and_window_and_ignores_unloaded_slots() {
+    let sr = 48_000u32;
+    let anchor = Arc::new(ClockAnchorSlot::new());
+    let (mut cmd_tx, cmd_rx, reclaim_tx, _reclaim_rx) = create_mixer_channels(128, 16);
+    let mut mixer = AudioMixer::new(sr, cmd_rx, reclaim_tx, Arc::clone(&anchor));
+
+    cmd_tx
+        .push(AudioCommand::SwapKeySound {
+            id: KeySoundId::Tap,
+            buffer: Some(dc_buffer(sr, 512, 0.4)),
+        })
+        .unwrap();
+    cmd_tx
+        .push(AudioCommand::SwapKeySound {
+            id: KeySoundId::Stage,
+            buffer: Some(dc_buffer(sr, 512, 0.4)),
+        })
+        .unwrap();
+    // Leave KeySoundId::Miss unloaded (None) just like skin00..03 packs.
+
+    // 1. 5x identical Stage in the same burst -> deduplicated to 1 voice at gain 1.0 (0.4).
+    for _ in 0..5 {
+        cmd_tx
+            .push(AudioCommand::TriggerKeySound {
+                id: KeySoundId::Stage,
+                gain: 1.0,
+            })
+            .unwrap();
+    }
+    let mut out = vec![0.0f32; 256 * 2];
+    mixer.render(&mut out, 1_000_000_000, 0.0);
+    assert!(
+        (out[0] - 0.4).abs() < 1e-4,
+        "5x same-burst Stage should deduplicate to single voice 0.4, got {}",
+        out[0]
+    );
+
+    // Advance past sample tail and window.
+    let mut drain = vec![0.0f32; 1024 * 2];
+    mixer.render(&mut drain, 1_010_000_000, 0.0);
+
+    // 2. 1 loaded Tap + 3 unloaded Miss in the same burst -> Miss must not attenuate Tap.
+    cmd_tx
+        .push(AudioCommand::TriggerKeySound {
+            id: KeySoundId::Tap,
+            gain: 1.0,
+        })
+        .unwrap();
+    for _ in 0..3 {
+        cmd_tx
+            .push(AudioCommand::TriggerKeySound {
+                id: KeySoundId::Miss,
+                gain: 1.0,
+            })
+            .unwrap();
+    }
+    mixer.render(&mut out, 1_040_000_000, 0.0);
+    assert!(
+        (out[0] - 0.4).abs() < 1e-4,
+        "unloaded Miss slots must not attenuate Tap (expected 0.4), got {}",
+        out[0]
+    );
+
+    // 3. Cross-burst (< 3ms): 3 unloaded Miss in burst 0 must not open a window or attenuate Tap in burst 1.
+    mixer.render(&mut drain, 1_050_000_000, 0.0);
+    let mut short_out = vec![0.0f32; 48 * 2]; // 1ms
+    for _ in 0..3 {
+        cmd_tx
+            .push(AudioCommand::TriggerKeySound {
+                id: KeySoundId::Miss,
+                gain: 1.0,
+            })
+            .unwrap();
+    }
+    mixer.render(&mut short_out, 1_060_000_000, 0.0);
+    assert_eq!(short_out[0], 0.0);
+
+    cmd_tx
+        .push(AudioCommand::TriggerKeySound {
+            id: KeySoundId::Tap,
+            gain: 1.0,
+        })
+        .unwrap();
+    mixer.render(&mut short_out, 1_061_000_000, 0.0);
+    assert!(
+        (short_out[0] - 0.4).abs() < 1e-4,
+        "cross-burst unloaded Miss must not attenuate Tap (expected 0.4), got {}",
+        short_out[0]
+    );
+}
+
+#[test]
+fn mixer_fixed_coincidence_window_does_not_extend_indefinitely_and_suppresses_cross_burst_dups() {
+    let sr = 48_000u32;
+    let anchor = Arc::new(ClockAnchorSlot::new());
+    let (mut cmd_tx, cmd_rx, reclaim_tx, _reclaim_rx) = create_mixer_channels(128, 16);
+    let mut mixer = AudioMixer::new(sr, cmd_rx, reclaim_tx, Arc::clone(&anchor));
+
+    for id in [
+        KeySoundId::Tap,
+        KeySoundId::Flick,
+        KeySoundId::Skill,
+        KeySoundId::Directional1,
+    ] {
+        cmd_tx
+            .push(AudioCommand::SwapKeySound {
+                id,
+                buffer: Some(dc_buffer(sr, 2048, 0.2)),
+            })
+            .unwrap();
+    }
+
+    // Use 0.2 DC so combined sums stay strictly below the 0.95 soft-limit knee.
+    // 96 frames = 2ms at 48kHz (shorter than 3ms coincidence window).
+    // t=0ms: Tap opens [0ms, 3ms) window -> gain 1.0 (0.2).
+    cmd_tx
+        .push(AudioCommand::TriggerKeySound {
+            id: KeySoundId::Tap,
+            gain: 1.0,
+        })
+        .unwrap();
+    let mut b0 = vec![0.0f32; 96 * 2];
+    mixer.render(&mut b0, 1_000_000_000, 0.0);
+    assert!((b0[0] - 0.2).abs() < 1e-4, "b0 expected 0.2, got {}", b0[0]);
+
+    // t=2ms: duplicate Tap inside window is suppressed; Flick is distinct -> +0.2/sqrt(2).
+    cmd_tx
+        .push(AudioCommand::TriggerKeySound {
+            id: KeySoundId::Tap,
+            gain: 1.0,
+        })
+        .unwrap();
+    cmd_tx
+        .push(AudioCommand::TriggerKeySound {
+            id: KeySoundId::Flick,
+            gain: 1.0,
+        })
+        .unwrap();
+    let mut b1 = vec![0.0f32; 96 * 2];
+    mixer.render(&mut b1, 1_002_000_000, 0.0);
+    let expected_mid = 0.2 + 0.2 / 2.0f32.sqrt();
+    assert!(
+        (b1[0] - expected_mid).abs() < 1e-4,
+        "b1 expected {expected_mid} (dup Tap suppressed, Flick at 1/sqrt(2)), got {}",
+        b1[0]
+    );
+
+    // t=4ms: original 3ms window MUST have expired (Flick at t=2ms must NOT extend it).
+    cmd_tx
+        .push(AudioCommand::TriggerKeySound {
+            id: KeySoundId::Skill,
+            gain: 1.0,
+        })
+        .unwrap();
+    let mut b2 = vec![0.0f32; 96 * 2];
+    mixer.render(&mut b2, 1_004_000_000, 0.0);
+    let expected_b2 = expected_mid + 0.2;
+    assert!(
+        (b2[0] - expected_b2).abs() < 1e-4,
+        "t=4ms Skill must NOT inherit extended window (expected {expected_b2}), got {}",
+        b2[0]
+    );
+
+    // 4-slot distinct chord split across 2 adjacent 1ms bursts (48 frames < 3ms window):
+    // Tap + Flick in burst 0 -> each 1/sqrt(2); Skill + Dir1 in burst 1 -> each 1/sqrt(4).
+    let mut flush = vec![0.0f32; 4096 * 2];
+    mixer.render(&mut flush, 1_020_000_000, 0.0);
+    for id in [KeySoundId::Tap, KeySoundId::Flick] {
+        cmd_tx
+            .push(AudioCommand::TriggerKeySound { id, gain: 1.0 })
+            .unwrap();
+    }
+    let mut c0 = vec![0.0f32; 48 * 2];
+    mixer.render(&mut c0, 1_100_000_000, 0.0);
+    let expected_c0 = 2.0 * (0.2 / 2.0f32.sqrt());
+    assert!(
+        (c0[0] - expected_c0).abs() < 1e-4,
+        "c0 expected {expected_c0}, got {}",
+        c0[0]
+    );
+
+    for id in [KeySoundId::Skill, KeySoundId::Directional1] {
+        cmd_tx
+            .push(AudioCommand::TriggerKeySound { id, gain: 1.0 })
+            .unwrap();
+    }
+    let mut c1 = vec![0.0f32; 48 * 2];
+    mixer.render(&mut c1, 1_101_000_000, 0.0);
+    let expected_c1 = expected_c0 + 2.0 * (0.2 / 4.0f32.sqrt());
+    assert!(
+        (c1[0] - expected_c1).abs() < 1e-4,
+        "c1 expected {expected_c1}, got {}",
+        c1[0]
+    );
+
+    // 10 rapid Stage hits at 2ms intervals (short 64-frame buffer so each hit finishes before next).
+    // Must stay at full gain 0.4 on every non-suppressed window and never decay toward 1/sqrt(10).
+    mixer.render(&mut flush, 1_120_000_000, 0.0);
+    cmd_tx
+        .push(AudioCommand::SwapKeySound {
+            id: KeySoundId::Stage,
+            buffer: Some(dc_buffer(sr, 64, 0.4)),
+        })
+        .unwrap();
+    for i in 0..10u64 {
+        cmd_tx
+            .push(AudioCommand::TriggerKeySound {
+                id: KeySoundId::Stage,
+                gain: 1.0,
+            })
+            .unwrap();
+        let mut burst = vec![0.0f32; 96 * 2];
+        mixer.render(&mut burst, 1_200_000_000 + i * 2_000_000, 0.0);
+        if i % 2 == 0 {
+            assert!(
+                (burst[0] - 0.4).abs() < 1e-4,
+                "hit #{i} should play at full gain 0.4, got {}",
+                burst[0]
+            );
+        } else {
+            assert!(
+                burst[0].abs() < 1e-4,
+                "hit #{i} inside 3ms window should be deduplicated, got {}",
+                burst[0]
+            );
+        }
+    }
+}
+
+#[test]
+fn mixer_excludes_countdown_and_muted_triggers_from_coincidence_normalization() {
+    let sr = 48_000u32;
+    let anchor = Arc::new(ClockAnchorSlot::new());
+    let (mut cmd_tx, cmd_rx, reclaim_tx, _reclaim_rx) = create_mixer_channels(64, 16);
+    let mut mixer = AudioMixer::new(sr, cmd_rx, reclaim_tx, Arc::clone(&anchor));
+
+    cmd_tx
+        .push(AudioCommand::SwapKeySound {
+            id: KeySoundId::Tap,
+            buffer: Some(dc_buffer(sr, 256, 0.4)),
+        })
+        .unwrap();
+    cmd_tx
+        .push(AudioCommand::SwapKeySound {
+            id: KeySoundId::Countdown,
+            buffer: Some(dc_buffer(sr, 256, 0.2)),
+        })
+        .unwrap();
+
+    // Countdown + Tap in the same burst: neither should attenuate the other.
+    cmd_tx
+        .push(AudioCommand::TriggerKeySound {
+            id: KeySoundId::Countdown,
+            gain: 1.0,
+        })
+        .unwrap();
+    cmd_tx
+        .push(AudioCommand::TriggerKeySound {
+            id: KeySoundId::Tap,
+            gain: 1.0,
+        })
+        .unwrap();
+    let mut out = vec![0.0f32; 96 * 2];
+    mixer.render(&mut out, 1_000_000_000, 0.0);
+    assert!(
+        (out[0] - 0.6).abs() < 1e-4,
+        "Countdown must not share coincidence normalization with Tap (expected 0.6), got {}",
+        out[0]
+    );
+
+    // Flush past sample tail and window.
+    let mut flush = vec![0.0f32; 1024 * 2];
+    mixer.render(&mut flush, 1_010_000_000, 0.0);
+
+    // Disabled Tap in burst 1 must not open a coincidence window or attenuate re-enabled Tap in burst 2.
+    cmd_tx.push(AudioCommand::SetKeySoundEnabled(false)).unwrap();
+    cmd_tx
+        .push(AudioCommand::TriggerKeySound {
+            id: KeySoundId::Tap,
+            gain: 1.0,
+        })
+        .unwrap();
+    cmd_tx
+        .push(AudioCommand::SwapKeySound {
+            id: KeySoundId::Flick,
+            buffer: Some(dc_buffer(sr, 256, 0.4)),
+        })
+        .unwrap();
+    mixer.render(&mut out, 1_020_000_000, 0.0);
+    assert_eq!(out[0], 0.0);
+
+    cmd_tx.push(AudioCommand::SetKeySoundEnabled(true)).unwrap();
+    cmd_tx
+        .push(AudioCommand::TriggerKeySound {
+            id: KeySoundId::Flick,
+            gain: 1.0,
+        })
+        .unwrap();
+    mixer.render(&mut out, 1_022_000_000, 0.0);
+    assert!(
+        (out[0] - 0.4).abs() < 1e-4,
+        "muted burst must not attenuate subsequent Flick (expected 0.4), got {}",
+        out[0]
+    );
+}

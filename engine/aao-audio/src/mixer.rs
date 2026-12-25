@@ -24,6 +24,8 @@ const COINCIDENCE_WINDOW_SEC: f64 = 0.003;
 const SOFT_LIMIT_KNEE: f32 = 0.95;
 const RECLAIM_STASH_LEN: usize = 16;
 
+const _: () = assert!(KeySoundId::COUNT <= u16::BITS as usize);
+
 /// Paired lock-free SPSC queues for [`AudioMixer`]: `(cmd_tx, cmd_rx, reclaim_tx, reclaim_rx)`.
 pub type MixerChannels = (
     Producer<AudioCommand>,
@@ -131,19 +133,6 @@ impl Voice {
     };
 }
 
-#[derive(Debug, Clone, Copy)]
-struct PendingTrigger {
-    id: KeySoundId,
-    gain: f32,
-}
-
-impl PendingTrigger {
-    const EMPTY: Self = Self {
-        id: KeySoundId::Tap,
-        gain: 1.0,
-    };
-}
-
 struct MetronomeState {
     enabled: bool,
     bpm: f64,
@@ -200,7 +189,7 @@ pub struct AudioMixer {
     voices: [Voice; MAX_VOICES],
     voice_seq: u64,
     coincidence_frames_left: usize,
-    coincidence_count: usize,
+    coincidence_mask: u16,
     slide_hold_active: bool,
     slide_hold_env: f32,
     slide_hold_cursor_frames: f64,
@@ -243,7 +232,7 @@ impl AudioMixer {
             voices: [Voice::EMPTY; MAX_VOICES],
             voice_seq: 0,
             coincidence_frames_left: 0,
-            coincidence_count: 0,
+            coincidence_mask: 0,
             slide_hold_active: false,
             slide_hold_env: 0.0,
             slide_hold_cursor_frames: 0.0,
@@ -409,7 +398,7 @@ impl AudioMixer {
             let max_frames = buf.frame_count() as f64;
             let is_countdown = matches!(
                 voice.source,
-                VoiceSource::KeySound(KeySoundId::Countdown | KeySoundId::CountdownFinal)
+                VoiceSource::KeySound(id) if is_countdown_key_sound(id)
             );
             let gain = if is_metronome {
                 voice.gain
@@ -491,7 +480,7 @@ impl AudioMixer {
             self.coincidence_frames_left -= num_frames;
         } else {
             self.coincidence_frames_left = 0;
-            self.coincidence_count = 0;
+            self.coincidence_mask = 0;
         }
 
         if self.metronome.enabled {
@@ -503,8 +492,7 @@ impl AudioMixer {
     }
 
     fn drain_commands(&mut self) {
-        let mut pending = [PendingTrigger::EMPTY; MAX_VOICES];
-        let mut pending_count = 0usize;
+        let mut pending_gains = [0.0f32; KeySoundId::COUNT];
 
         while let Ok(cmd) = self.cmd_rx.pop() {
             match cmd {
@@ -557,17 +545,14 @@ impl AudioMixer {
                     }
                 }
                 AudioCommand::TriggerKeySound { id, gain } => {
-                    if pending_count < MAX_VOICES {
-                        let safe_gain = if gain.is_finite() {
-                            gain.clamp(0.0, 4.0)
-                        } else {
-                            1.0
-                        };
-                        pending[pending_count] = PendingTrigger {
-                            id,
-                            gain: safe_gain,
-                        };
-                        pending_count += 1;
+                    let safe_gain = if gain.is_finite() {
+                        gain.clamp(0.0, 4.0)
+                    } else {
+                        1.0
+                    };
+                    let slot = &mut pending_gains[id.as_index()];
+                    if safe_gain > *slot {
+                        *slot = safe_gain;
                     }
                 }
                 AudioCommand::SetSlideHoldLoop { active } => {
@@ -617,26 +602,57 @@ impl AudioMixer {
             }
         }
 
-        // Spawn simultaneous key-sound triggers with 1/sqrt(N) loudness normalization across both
-        // same-burst chords and chords split across adjacent bursts within COINCIDENCE_WINDOW_SEC.
-        if pending_count > 0 {
-            let total_coincident = if self.coincidence_frames_left > 0 {
-                self.coincidence_count.saturating_add(pending_count)
-            } else {
-                pending_count
-            };
-            self.coincidence_count = total_coincident;
-            self.coincidence_frames_left =
-                ((f64::from(self.output_sample_rate) * COINCIDENCE_WINDOW_SEC).round() as usize)
-                    .max(1);
+        // Partition audible triggers: UI countdown ticks stay outside gameplay coincidence math.
+        let mut gameplay_new_mask: u16 = 0;
+        for id in KeySoundId::ALL {
+            let idx = id.as_index();
+            let gain = pending_gains[idx];
+            if gain <= 0.0 || self.key_sounds[idx].is_none() || self.se_volume <= 0.0 {
+                continue;
+            }
+            if is_countdown_key_sound(id) {
+                self.spawn_voice(VoiceSource::KeySound(id), gain, 0);
+            } else if self.key_sound_enabled {
+                gameplay_new_mask |= 1u16 << idx;
+            }
+        }
 
-            let norm = if total_coincident > 1 {
-                1.0 / (total_coincident as f32).sqrt()
+        // Deduplicate gameplay triggers by `KeySoundId` and apply a single 1/sqrt(M) normalization
+        // over audible distinct slots within a fixed-anchor `COINCIDENCE_WINDOW_SEC` window.
+        if gameplay_new_mask != 0 {
+            let fresh_window = self.coincidence_frames_left == 0;
+            let prior_mask = if fresh_window {
+                0
             } else {
-                1.0
+                self.coincidence_mask
             };
-            for item in &pending[..pending_count] {
-                self.spawn_voice(VoiceSource::KeySound(item.id), item.gain * norm, 0);
+            let spawn_mask = gameplay_new_mask & !prior_mask;
+            if spawn_mask != 0 {
+                let total_mask = prior_mask | spawn_mask;
+                let distinct_count = total_mask.count_ones();
+                if fresh_window {
+                    self.coincidence_frames_left = ((f64::from(self.output_sample_rate)
+                        * COINCIDENCE_WINDOW_SEC)
+                        .round() as usize)
+                        .max(1);
+                }
+                self.coincidence_mask = total_mask;
+
+                let norm = if distinct_count > 1 {
+                    1.0 / (distinct_count as f32).sqrt()
+                } else {
+                    1.0
+                };
+                for id in KeySoundId::ALL {
+                    let idx = id.as_index();
+                    if (spawn_mask & (1u16 << idx)) != 0 {
+                        self.spawn_voice(
+                            VoiceSource::KeySound(id),
+                            pending_gains[idx] * norm,
+                            0,
+                        );
+                    }
+                }
             }
         }
     }
@@ -726,6 +742,11 @@ impl AudioMixer {
             let _ = back;
         }
     }
+}
+
+#[inline]
+const fn is_countdown_key_sound(id: KeySoundId) -> bool {
+    matches!(id, KeySoundId::Countdown | KeySoundId::CountdownFinal)
 }
 
 #[inline]

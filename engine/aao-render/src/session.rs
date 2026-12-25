@@ -558,7 +558,9 @@ fn gameplay_thread_main(
                         && c.auto_key_sound_events[auto_ks_cursor].real_seconds <= now_sec
                     {
                         let ev = c.auto_key_sound_events[auto_ks_cursor];
-                        audio.trigger_key_sound(ev.spec, ev.gain as f32);
+                        // `AudioMixer` is the single normalization point; pass unit gain so chords
+                        // are not attenuated twice.
+                        audio.trigger_key_sound(ev.spec, 1.0);
                         auto_ks_cursor += 1;
                     }
                 }

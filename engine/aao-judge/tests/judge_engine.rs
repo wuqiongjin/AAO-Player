@@ -1564,3 +1564,71 @@ fn issue22_pause_in_late_end_window_rebinds_using_end_node_lane_fallback() {
     eng.step(&[make_touch(a3, 2.10, 7, TouchPhase::Up, lane_x(vp, 3.0), y)], a3, 2.10, vp, &mut audio);
     assert_eq!(eng.session_result().perfect, 2);
 }
+
+#[test]
+fn issue23_judge_emits_unit_gain_for_simultaneous_notes_empty_taps_and_misses() {
+    let json = r#"[
+        { "type": "BPM", "beat": 0, "bpm": 120 },
+        { "type": "Single", "beat": 2, "lane": 0 },
+        { "type": "Single", "beat": 4, "lane": 2 },
+        { "type": "Single", "beat": 4, "lane": 4, "flick": true },
+        { "type": "Single", "beat": 4, "lane": 6, "skill": true }
+    ]"#;
+    let chart = Arc::new(compile_chart(&parse_chart_json(json).unwrap(), CompileOptions::default()));
+    let vp = viewport_1334();
+    let y = 560.0;
+    let mut engine = JudgeEngine::new(JudgeConfig::default());
+    engine.load_chart(Some(Arc::clone(&chart)));
+    let mut audio = Vec::new();
+
+    // 1. Multi-finger empty-lane taps in the same step must all emit gain = 1.0.
+    let a0 = anchor_at(0.2, 1.0);
+    engine.step(
+        &[
+            make_touch(a0, 0.2, 1, TouchPhase::Down, lane_x(vp, 0.0), y),
+            make_touch(a0, 0.2, 2, TouchPhase::Down, lane_x(vp, 3.0), y),
+            make_touch(a0, 0.2, 3, TouchPhase::Down, lane_x(vp, 6.0), y),
+        ],
+        a0,
+        0.2,
+        vp,
+        &mut audio,
+    );
+    assert_eq!(audio.len(), 3);
+    for ev in &audio {
+        assert_eq!(ev.id, KeySoundId::Stage);
+        assert!(
+            (ev.gain - 1.0).abs() < 1e-6,
+            "expected unscaled gain 1.0 for Stage, got {}",
+            ev.gain
+        );
+    }
+
+    // 2. Simultaneous chord (Tap + Skill + empty Stage) + overdue Miss (note 0 at 1.0s)
+    // in the same step must all emit unscaled gain = 1.0 (AudioMixer normalizes once).
+    let a1 = anchor_at(2.0, 1.0);
+    engine.step(
+        &[
+            make_touch(a1, 2.0, 10, TouchPhase::Down, lane_x(vp, 2.0), y),
+            make_touch(a1, 2.0, 11, TouchPhase::Down, lane_x(vp, 6.0), y),
+            make_touch(a1, 2.0, 12, TouchPhase::Down, lane_x(vp, 0.0), y),
+        ],
+        a1,
+        2.0,
+        vp,
+        &mut audio,
+    );
+    assert!(audio.iter().any(|e| e.id == KeySoundId::Tap));
+    assert!(audio.iter().any(|e| e.id == KeySoundId::Skill));
+    assert!(audio.iter().any(|e| e.id == KeySoundId::Stage));
+    assert!(audio.iter().any(|e| e.id == KeySoundId::Miss));
+    assert!(audio.len() >= 4, "expected Tap + Skill + Stage + Miss, got {audio:?}");
+    for ev in &audio {
+        assert!(
+            (ev.gain - 1.0).abs() < 1e-6,
+            "expected unscaled gain 1.0 for {:?}, got {}",
+            ev.id,
+            ev.gain
+        );
+    }
+}

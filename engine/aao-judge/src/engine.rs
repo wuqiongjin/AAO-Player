@@ -552,13 +552,8 @@ impl JudgeEngine {
             self.expire_overdue_notes(&chart, now_sec, rate, windows, out_audio);
         }
 
-        let audio_n = out_audio.len();
-        if audio_n > 1 {
-            let scale = 1.0 / (audio_n as f32).sqrt();
-            for ev in out_audio.iter_mut() {
-                ev.gain *= scale;
-            }
-        }
+        // Keep per-trigger gains at 1.0; `AudioMixer` is the single loudness normalization point
+        // (filters unloaded/muted slots, deduplicates by KeySoundId, applies 1/sqrt(M) once).
 
         self.snapshot.prune_hit_effects(now_sec);
         self.snapshot.prune_empty_taps(now_sec);
